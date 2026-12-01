@@ -1,0 +1,196 @@
+{
+  "variants": {
+    "facing=north,side=0,stage=0": {
+      "model": "breachable:block/entry_trap_center_mount_0",
+      "y": 0
+    },
+    "facing=east,side=0,stage=0": {
+      "model": "breachable:block/entry_trap_center_mount_0",
+      "y": 90
+    },
+    "facing=south,side=0,stage=0": {
+      "model": "breachable:block/entry_trap_center_mount_0",
+      "y": 180
+    },
+    "facing=west,side=0,stage=0": {
+      "model": "breachable:block/entry_trap_center_mount_0",
+      "y": 270
+    },
+    "facing=north,side=0,stage=1": {
+      "model": "breachable:block/entry_trap_center_mount_1",
+      "y": 0
+    },
+    "facing=east,side=0,stage=1": {
+      "model": "breachable:block/entry_trap_center_mount_1",
+      "y": 90
+    },
+    "facing=south,side=0,stage=1": {
+      "model": "breachable:block/entry_trap_center_mount_1",
+      "y": 180
+    },
+    "facing=west,side=0,stage=1": {
+      "model": "breachable:block/entry_trap_center_mount_1",
+      "y": 270
+    },
+    "facing=north,side=0,stage=2": {
+      "model": "breachable:block/entry_trap_center_armed",
+      "y": 0
+    },
+    "facing=east,side=0,stage=2": {
+      "model": "breachable:block/entry_trap_center_armed",
+      "y": 90
+    },
+    "facing=south,side=0,stage=2": {
+      "model": "breachable:block/entry_trap_center_armed",
+      "y": 180
+    },
+    "facing=west,side=0,stage=2": {
+      "model": "breachable:block/entry_trap_center_armed",
+      "y": 270
+    },
+    "facing=north,side=0,stage=3": {
+      "model": "breachable:block/entry_trap_center_disabled",
+      "y": 0
+    },
+    "facing=east,side=0,stage=3": {
+      "model": "breachable:block/entry_trap_center_disabled",
+      "y": 90
+    },
+    "facing=south,side=0,stage=3": {
+      "model": "breachable:block/entry_trap_center_disabled",
+      "y": 180
+    },
+    "facing=west,side=0,stage=3": {
+      "model": "breachable:block/entry_trap_center_disabled",
+      "y": 270
+    },
+    "facing=north,side=1,stage=0": {
+      "model": "breachable:block/entry_trap_cw_mount_0",
+      "y": 0
+    },
+    "facing=east,side=1,stage=0": {
+      "model": "breachable:block/entry_trap_cw_mount_0",
+      "y": 90
+    },
+    "facing=south,side=1,stage=0": {
+      "model": "breachable:block/entry_trap_cw_mount_0",
+      "y": 180
+    },
+    "facing=west,side=1,stage=0": {
+      "model": "breachable:block/entry_trap_cw_mount_0",
+      "y": 270
+    },
+    "facing=north,side=1,stage=1": {
+      "model": "breachable:block/entry_trap_cw_mount_1",
+      "y": 0
+    },
+    "facing=east,side=1,stage=1": {
+      "model": "breachable:block/entry_trap_cw_mount_1",
+      "y": 90
+    },
+    "facing=south,side=1,stage=1": {
+      "model": "breachable:block/entry_trap_cw_mount_1",
+      "y": 180
+    },
+    "facing=west,side=1,stage=1": {
+      "model": "breachable:block/entry_trap_cw_mount_1",
+      "y": 270
+    },
+    "facing=north,side=1,stage=2": {
+      "model": "breachable:block/entry_trap_cw_armed",
+      "y": 0
+    },
+    "facing=east,side=1,stage=2": {
+      "model": "breachable:block/entry_trap_cw_armed",
+      "y": 90
+    },
+    "facing=south,side=1,stage=2": {
+      "model": "breachable:block/entry_trap_cw_armed",
+      "y": 180
+    },
+    "facing=west,side=1,stage=2": {
+      "model": "breachable:block/entry_trap_cw_armed",
+      "y": 270
+    },
+    "facing=north,side=1,stage=3": {
+      "model": "breachable:block/entry_trap_cw_disabled",
+      "y": 0
+    },
+    "facing=east,side=1,stage=3": {
+      "model": "breachable:block/entry_trap_cw_disabled",
+      "y": 90
+    },
+    "facing=south,side=1,stage=3": {
+      "model": "breachable:block/entry_trap_cw_disabled",
+      "y": 180
+    },
+    "facing=west,side=1,stage=3": {
+      "model": "breachable:block/entry_trap_cw_disabled",
+      "y": 270
+    },
+    "facing=north,side=2,stage=0": {
+      "model": "breachable:block/entry_trap_ccw_mount_0",
+      "y": 0
+    },
+    "facing=east,side=2,stage=0": {
+      "model": "breachable:block/entry_trap_ccw_mount_0",
+      "y": 90
+    },
+    "facing=south,side=2,stage=0": {
+      "model": "breachable:block/entry_trap_ccw_mount_0",
+      "y": 180
+    },
+    "facing=west,side=2,stage=0": {
+      "model": "breachable:block/entry_trap_ccw_mount_0",
+      "y": 270
+    },
+    "facing=north,side=2,stage=1": {
+      "model": "breachable:block/entry_trap_ccw_mount_1",
+      "y": 0
+    },
+    "facing=east,side=2,stage=1": {
+      "model": "breachable:block/entry_trap_ccw_mount_1",
+      "y": 90
+    },
+    "facing=south,side=2,stage=1": {
+      "model": "breachable:block/entry_trap_ccw_mount_1",
+      "y": 180
+    },
+    "facing=west,side=2,stage=1": {
+      "model": "breachable:block/entry_trap_ccw_mount_1",
+      "y": 270
+    },
+    "facing=north,side=2,stage=2": {
+      "model": "breachable:block/entry_trap_ccw_armed",
+      "y": 0
+    },
+    "facing=east,side=2,stage=2": {
+      "model": "breachable:block/entry_trap_ccw_armed",
+      "y": 90
+    },
+    "facing=south,side=2,stage=2": {
+      "model": "breachable:block/entry_trap_ccw_armed",
+      "y": 180
+    },
+    "facing=west,side=2,stage=2": {
+      "model": "breachable:block/entry_trap_ccw_armed",
+      "y": 270
+    },
+    "facing=north,side=2,stage=3": {
+      "model": "breachable:block/entry_trap_ccw_disabled",
+      "y": 0
+    },
+    "facing=east,side=2,stage=3": {
+      "model": "breachable:block/entry_trap_ccw_disabled",
+      "y": 90
+    },
+    "facing=south,side=2,stage=3": {
+      "model": "breachable:block/entry_trap_ccw_disabled",
+      "y": 180
+    },
+    "facing=west,side=2,stage=3": {
+      "model": "breachable:block/entry_trap_ccw_disabled",
+      "y": 270
+    }
+  }
+}

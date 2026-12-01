@@ -1,0 +1,90 @@
+{
+  "ambientocclusion": false,
+  "render_type": "minecraft:cutout",
+  "textures": {
+    "wire": "minecraft:block/iron_bars",
+    "coil": "minecraft:block/chain",
+    "particle": "minecraft:block/iron_bars"
+  },
+  "elements": [
+    {
+      "from": [1, 0.3, 1],
+      "to": [15, 0.5, 15],
+      "shade": false,
+      "faces": {
+        "up":   { "uv": [1, 1, 15, 15], "texture": "#wire" },
+        "down": { "uv": [1, 1, 15, 15], "texture": "#wire" }
+      }
+    },
+    {
+      "from": [0.5, 0, 7.9],
+      "to": [15.5, 4.8, 8.1],
+      "shade": false,
+      "rotation": { "origin": [8, 2.4, 8], "axis": "y", "angle": 45 },
+      "faces": {
+        "north": { "uv": [0, 5, 16, 11], "texture": "#wire" },
+        "south": { "uv": [0, 5, 16, 11], "texture": "#wire" }
+      }
+    },
+    {
+      "from": [0.5, 0, 7.9],
+      "to": [15.5, 4.8, 8.1],
+      "shade": false,
+      "rotation": { "origin": [8, 2.4, 8], "axis": "y", "angle": -45 },
+      "faces": {
+        "north": { "uv": [0, 5, 16, 11], "texture": "#wire" },
+        "south": { "uv": [0, 5, 16, 11], "texture": "#wire" }
+      }
+    },
+    {
+      "from": [1.5, 0.2, 2.4],
+      "to": [14.5, 4.6, 2.6],
+      "shade": false,
+      "rotation": { "origin": [8, 0.2, 2.5], "axis": "x", "angle": 22.5 },
+      "faces": {
+        "north": { "uv": [1, 6, 15, 11], "texture": "#wire" },
+        "south": { "uv": [1, 6, 15, 11], "texture": "#wire" }
+      }
+    },
+    {
+      "from": [1.5, 0.2, 13.4],
+      "to": [14.5, 4.6, 13.6],
+      "shade": false,
+      "rotation": { "origin": [8, 0.2, 13.5], "axis": "x", "angle": -22.5 },
+      "faces": {
+        "north": { "uv": [1, 6, 15, 11], "texture": "#wire" },
+        "south": { "uv": [1, 6, 15, 11], "texture": "#wire" }
+      }
+    },
+    {
+      "from": [2.4, 0.2, 1.5],
+      "to": [2.6, 4.6, 14.5],
+      "shade": false,
+      "rotation": { "origin": [2.5, 0.2, 8], "axis": "z", "angle": -22.5 },
+      "faces": {
+        "east": { "uv": [1, 6, 15, 11], "texture": "#wire" },
+        "west": { "uv": [1, 6, 15, 11], "texture": "#wire" }
+      }
+    },
+    {
+      "from": [13.4, 0.2, 1.5],
+      "to": [13.6, 4.6, 14.5],
+      "shade": false,
+      "rotation": { "origin": [13.5, 0.2, 8], "axis": "z", "angle": 22.5 },
+      "faces": {
+        "east": { "uv": [1, 6, 15, 11], "texture": "#wire" },
+        "west": { "uv": [1, 6, 15, 11], "texture": "#wire" }
+      }
+    },
+    {
+      "from": [3, 3.8, 3],
+      "to": [13, 4.0, 13],
+      "shade": false,
+      "rotation": { "origin": [8, 3.9, 8], "axis": "x", "angle": 22.5 },
+      "faces": {
+        "up":   { "uv": [3, 3, 13, 13], "texture": "#coil" },
+        "down": { "uv": [3, 3, 13, 13], "texture": "#coil" }
+      }
+    }
+  ]
+}

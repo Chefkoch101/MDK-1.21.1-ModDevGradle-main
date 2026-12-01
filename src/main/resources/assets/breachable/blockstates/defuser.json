@@ -1,0 +1,36 @@
+{
+  "variants": {
+    "facing=north,stage=0": {
+      "model": "breachable:block/defuser_armed",
+      "y": 0
+    },
+    "facing=east,stage=0": {
+      "model": "breachable:block/defuser_armed",
+      "y": 90
+    },
+    "facing=south,stage=0": {
+      "model": "breachable:block/defuser_armed",
+      "y": 180
+    },
+    "facing=west,stage=0": {
+      "model": "breachable:block/defuser_armed",
+      "y": 270
+    },
+    "facing=north,stage=1": {
+      "model": "breachable:block/defuser_defused",
+      "y": 0
+    },
+    "facing=east,stage=1": {
+      "model": "breachable:block/defuser_defused",
+      "y": 90
+    },
+    "facing=south,stage=1": {
+      "model": "breachable:block/defuser_defused",
+      "y": 180
+    },
+    "facing=west,stage=1": {
+      "model": "breachable:block/defuser_defused",
+      "y": 270
+    }
+  }
+}

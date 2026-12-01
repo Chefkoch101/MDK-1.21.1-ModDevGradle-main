@@ -1,0 +1,39 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "All Rights Reserved"
+
+[[mods]]
+modId = "breachable"
+version = "${file.jarVersion}"
+displayName = "Breachable"
+description = '''
+Tactical shooter & match addon for Timeless and Classics Zero: destructible walls, barricades, gadgets, recon drone, defuser, and round-based match GUI.
+'''
+
+[[dependencies.breachable]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.breachable]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.breachable]]
+modId = "tacz"
+type = "required"
+versionRange = "[1.2.0,)"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.breachable]]
+modId = "chiselsandbits"
+type = "required"
+versionRange = "[21.1,)"
+ordering = "AFTER"
+side = "BOTH"
