@@ -75,6 +75,7 @@ public final class BreachChargeManager {
         BlockPos matPos = clickedPos.relative(clickedFace);
         if (!level.getBlockState(matPos).canBeReplaced()) return false;
         if (BreachChargeData.get(level).isChargeBlock(matPos)
+                || ThermiteData.get(level).isChargeBlock(matPos)
                 || BarricadeData.get(level).isBarricade(matPos)
                 || BanditData.get(level).isBattery(matPos)
                 || MuteData.get(level).isJammer(matPos)
@@ -176,6 +177,7 @@ public final class BreachChargeManager {
     public static boolean canBreachChargeAffectClient(Level level, BlockPos pos, BlockState state) {
         if (state.isAir() || state.getDestroySpeed(level, pos) < 0f) return false;
         if (ReinforcementManager.isClientArmoredBlock(level, pos, state)) return false;
+        if (ReinforcementManager.isClientPlacedGadgetBlock(level, pos, state)) return false;
 
         double maxHardness = BreachConfig.BREACH_CHARGE_MAX_HARDNESS.get();
         BreachConfig.BlockSpec spec = BreachConfig.getBlockSpec(state);
@@ -518,6 +520,12 @@ public final class BreachChargeManager {
         if (ReinforcementManager.isValidReinforcedBlock(level, pos)) return false;
         if (MiraData.get(level).isMiraBlock(pos)) return false;
         if (ShieldData.get(level).isShieldBlock(pos)) return false;
+        if (ThermiteData.get(level).isChargeBlock(pos)
+                || BreachChargeData.get(level).isChargeBlock(pos)
+                || BanditData.get(level).isBattery(pos)
+                || MuteData.get(level).isJammer(pos)) {
+            return false;
+        }
 
         BarricadeData.BarricadeGroup group = BarricadeData.get(level).getAt(pos);
         if (group != null) {

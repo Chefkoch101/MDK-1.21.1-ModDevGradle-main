@@ -350,5 +350,8 @@
   "bar.breachable.placing_thermite": "§6[УСТАНОВКА ТЕРМИТА]",
   "msg.breachable.thermite_placed": "§6Термитный заряд установлен — активируйте детонатором!",
   "msg.breachable.thermite_cancelled": "§cУстановка термитного заряда отменена!",
-  "msg.breachable.thermite_zapped": "§b[РАЗРЯД] Термитный заряд уничтожен током!"
+  "msg.breachable.thermite_zapped": "§b[РАЗРЯД] Термитный заряд уничтожен током!",
+  "gui.breachable.bots.atk_count": "§6Боты ATK: §f%s",
+  "gui.breachable.bots.def_count": "§bБоты DEF: §f%s",
+  "cmd.breachable.bots_set": "§a[Breachable] §fБоты матча заданы: §6%s ATK §7| §b%s DEF §7(случайные наборы)."
 }

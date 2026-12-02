@@ -93,6 +93,7 @@ public class ResetData extends SavedData {
         BarricadeData.get(level).clearAll();
         ReinforcementData.get(level).clearAll();
         MiraData.get(level).clearAll();
+        MiraManager.syncAllToLevel(level);
         BanditData.get(level).clearAll();
         MuteData.get(level).clearAll();
         BreachChargeData.get(level).clearAll();

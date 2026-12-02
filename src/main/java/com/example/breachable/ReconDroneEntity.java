@@ -240,6 +240,8 @@ public class ReconDroneEntity extends Mob {
                 MatchManager.onEnemyScanned(serverLevel, pilot, spottedPlayer.getUUID());
             } else if (isEnemyShell && shellOwnerUuid != null) {
                 MatchManager.onEnemyScanned(serverLevel, pilot, shellOwnerUuid);
+            } else if (target instanceof SquadMinionEntity bot && bot.isMatchBot()) {
+                MatchManager.onEnemyScanned(serverLevel, pilot, bot.getUUID());
             }
         }
 
@@ -265,6 +267,9 @@ public class ReconDroneEntity extends Mob {
 
     @Override
     public void tick() {
+        if (this.isPassenger()) {
+            this.stopRiding();
+        }
         super.tick();
         tickDroneLogic();
     }
@@ -422,6 +427,16 @@ public class ReconDroneEntity extends Mob {
 
     @Override
     public boolean canBeLeashed() {
+        return false;
+    }
+
+    @Override
+    public boolean startRiding(Entity vehicle, boolean force) {
+        return false;
+    }
+
+    @Override
+    protected boolean canRide(Entity vehicle) {
         return false;
     }
 

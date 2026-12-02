@@ -275,6 +275,7 @@ public final class BreachConfig {
     // Signal hacker (Dokkaebi-style)
     public static final ModConfigSpec.IntValue SIGNAL_HACKER_HACK_TICKS;
     public static final ModConfigSpec.IntValue SIGNAL_HACKER_COOLDOWN_TICKS;
+    public static final ModConfigSpec.IntValue SIGNAL_HACKER_FAIL_COOLDOWN_TICKS;
     public static final ModConfigSpec.IntValue SIGNAL_HACKER_RING_TICKS;
     public static final ModConfigSpec.IntValue SIGNAL_HACKER_SILENCE_TICKS;
     public static final ModConfigSpec.DoubleValue SIGNAL_HACKER_OVERLOAD_DAMAGE;
@@ -873,11 +874,14 @@ public final class BreachConfig {
 
         b.push("signalHacker");
         SIGNAL_HACKER_HACK_TICKS = b
-                .comment("Channeling time in ticks to send the phone hack (25 ticks = 1.25s).")
-                .defineInRange("hackChannelTicks", 25, 10, 120);
+                .comment("Channeling time in ticks to send the phone hack (50 ticks = 2.5s).")
+                .defineInRange("hackChannelTicks", 50, 20, 160);
         SIGNAL_HACKER_COOLDOWN_TICKS = b
-                .comment("Cooldown in ticks between Signal Hacker uses (600 ticks = 30s).")
+                .comment("Cooldown in ticks after a successful Signal Hacker call (600 ticks = 30s).")
                 .defineInRange("cooldownTicks", 600, 20, 6000);
+        SIGNAL_HACKER_FAIL_COOLDOWN_TICKS = b
+                .comment("Delay in ticks after a failed/cancelled/jammed Signal Hacker attempt (200 ticks = 10s).")
+                .defineInRange("failedCooldownTicks", 200, 0, 1200);
         SIGNAL_HACKER_RING_TICKS = b
                 .comment("How long enemy devices ring in ticks before overloading (180 ticks = 9s).")
                 .defineInRange("ringDurationTicks", 180, 40, 600);

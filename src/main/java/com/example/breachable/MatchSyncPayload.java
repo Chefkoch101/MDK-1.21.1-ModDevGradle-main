@@ -35,7 +35,9 @@ public record MatchSyncPayload(
         List<String> kitDescriptions,
         List<String> atkSpawnNames,
         List<String> defSpawnNames,
-        List<String> siteSummary
+        List<String> siteSummary,
+        int atkBotCount,
+        int defBotCount
 ) implements CustomPacketPayload {
 
     public static final CustomPacketPayload.Type<MatchSyncPayload> TYPE =
@@ -92,6 +94,8 @@ public record MatchSyncPayload(
         writeList(buf, p.atkSpawnNames);
         writeList(buf, p.defSpawnNames);
         writeList(buf, p.siteSummary);
+        buf.writeVarInt(p.atkBotCount);
+        buf.writeVarInt(p.defBotCount);
     }
 
     private static MatchSyncPayload read(FriendlyByteBuf buf) {
@@ -121,7 +125,9 @@ public record MatchSyncPayload(
                 readList(buf, 180),
                 readList(buf),
                 readList(buf),
-                readList(buf)
+                readList(buf),
+                buf.readVarInt(),
+                buf.readVarInt()
         );
     }
 

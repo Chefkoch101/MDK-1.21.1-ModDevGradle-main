@@ -339,6 +339,17 @@ public class MatchMenuScreen extends Screen {
         ).bounds(left + 12 + (colW + gap) * 3, y + 22, colW, 22).build());
 
         if (st.isAdmin()) {
+            int botRowY = y + 148;
+            this.addRenderableWidget(Button.builder(Component.literal("§c-"), b -> send("SET_ATK_BOTS", "-", ""))
+                    .bounds(left + 12, botRowY, 18, 17).build());
+            this.addRenderableWidget(Button.builder(Component.literal("§a+"), b -> send("SET_ATK_BOTS", "+", ""))
+                    .bounds(left + 168, botRowY, 18, 17).build());
+
+            this.addRenderableWidget(Button.builder(Component.literal("§c-"), b -> send("SET_DEF_BOTS", "-", ""))
+                    .bounds(left + 198, botRowY, 18, 17).build());
+            this.addRenderableWidget(Button.builder(Component.literal("§a+"), b -> send("SET_DEF_BOTS", "+", ""))
+                    .bounds(left + 354, botRowY, 18, 17).build());
+
             int btnY = top + PANEL_H - 30;
             boolean running = !st.phase().equals("LOBBY");
             this.addRenderableWidget(Button.builder(
@@ -769,10 +780,19 @@ public class MatchMenuScreen extends Screen {
 
             int colW = 86;
             int gap = 5;
-            drawTeamColumn(gg, left + 12, y + 50, colW, 114, I18n.get("gui.breachable.col.atk", st.atkPlayers().size()), st.atkPlayers(), 0x55FFAA00);
-            drawTeamColumn(gg, left + 12 + (colW + gap), y + 50, colW, 114, I18n.get("gui.breachable.col.def", st.defPlayers().size()), st.defPlayers(), 0x5533CCFF);
-            drawTeamColumn(gg, left + 12 + (colW + gap) * 2, y + 50, colW, 114, I18n.get("gui.breachable.col.spec", st.specPlayers().size()), st.specPlayers(), 0x44888888);
-            drawTeamColumn(gg, left + 12 + (colW + gap) * 3, y + 50, colW, 114, I18n.get("gui.breachable.col.na", st.naPlayers().size()), st.naPlayers(), 0x55AA66CC);
+            int colH = st.isAdmin() ? 94 : 114;
+            drawTeamColumn(gg, left + 12, y + 50, colW, colH, I18n.get("gui.breachable.col.atk", st.atkPlayers().size()), st.atkPlayers(), 0x55FFAA00);
+            drawTeamColumn(gg, left + 12 + (colW + gap), y + 50, colW, colH, I18n.get("gui.breachable.col.def", st.defPlayers().size()), st.defPlayers(), 0x5533CCFF);
+            drawTeamColumn(gg, left + 12 + (colW + gap) * 2, y + 50, colW, colH, I18n.get("gui.breachable.col.spec", st.specPlayers().size()), st.specPlayers(), 0x44888888);
+            drawTeamColumn(gg, left + 12 + (colW + gap) * 3, y + 50, colW, colH, I18n.get("gui.breachable.col.na", st.naPlayers().size()), st.naPlayers(), 0x55AA66CC);
+
+            if (st.isAdmin()) {
+                int botRowY = y + 148;
+                gg.fill(left + 32, botRowY, left + 166, botRowY + 17, 0xCC0D141D);
+                gg.drawCenteredString(this.font, I18n.get("gui.breachable.bots.atk_count", st.atkBotCount()), left + 99, botRowY + 4, 0xFFCC55);
+                gg.fill(left + 218, botRowY, left + 352, botRowY + 17, 0xCC0D141D);
+                gg.drawCenteredString(this.font, I18n.get("gui.breachable.bots.def_count", st.defBotCount()), left + 285, botRowY + 4, 0x55DDFF);
+            }
         } else if (activeTab == 1) {
             String headerKey = st.uniqueKitsPerTeam() ? "gui.breachable.kits.header_unique" : "gui.breachable.kits.header";
             gg.drawString(this.font, I18n.get(headerKey), left + 12, y + 4, 0xCCCCCC);

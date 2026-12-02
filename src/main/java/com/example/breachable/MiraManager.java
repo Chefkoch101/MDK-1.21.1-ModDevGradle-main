@@ -16,8 +16,14 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+import java.util.HashMap;
+import java.util.Map;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -25,6 +31,7 @@ import java.util.List;
 
 public final class MiraManager {
     private static final List<PoppingWindow> POPPING = new ArrayList<>();
+    private static final Map<ResourceKey<Level>, Integer> LAST_SYNC_HASH = new HashMap<>();
 
     private static final class PoppingWindow {
         final ResourceKey<Level> dimension;
@@ -110,6 +117,7 @@ public final class MiraManager {
 
         level.playSound(null, clickedPos, SoundEvents.ANVIL_PLACE, SoundSource.BLOCKS, 0.85f, 1.15f);
         level.playSound(null, clickedPos, SoundEvents.IRON_TRAPDOOR_CLOSE, SoundSource.BLOCKS, 0.9f, 0.9f);
+        syncAllToLevel(level);
         return true;
     }
 
@@ -138,6 +146,16 @@ public final class MiraManager {
     }
 
     public static void onServerTick(ServerTickEvent.Post event) {
+        if (event.getServer().getTickCount() % 10 == 0) {
+            for (ServerLevel lvl : event.getServer().getAllLevels()) {
+                if (lvl.players().isEmpty()) continue;
+                int hash = computeIntactWindowsHash(lvl);
+                Integer prev = LAST_SYNC_HASH.get(lvl.dimension());
+                if (prev == null || prev != hash) {
+                    syncAllToLevel(lvl);
+                }
+            }
+        }
         if (POPPING.isEmpty()) return;
 
         Iterator<PoppingWindow> it = POPPING.iterator();
@@ -199,6 +217,68 @@ public final class MiraManager {
 
         level.playSound(null, window.canisterPos(), SoundEvents.GLASS_BREAK, SoundSource.BLOCKS, 1.3f, 0.85f);
         level.playSound(null, window.canisterPos(), SoundEvents.IRON_TRAPDOOR_OPEN, SoundSource.BLOCKS, 1.0f, 0.7f);
+        syncAllToLevel(level);
+    }
+
+    public static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            syncToPlayer(player.serverLevel(), player);
+        }
+    }
+
+    public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            syncToPlayer(player.serverLevel(), player);
+        }
+    }
+
+    public static void syncAllToLevel(ServerLevel level) {
+        MiraSyncPayload payload = buildSyncPayload(level);
+        LAST_SYNC_HASH.put(level.dimension(), computePayloadHash(payload));
+        for (ServerPlayer sp : level.players()) {
+            PacketDistributor.sendToPlayer(sp, payload);
+        }
+    }
+
+    public static void syncToPlayer(ServerLevel level, ServerPlayer player) {
+        PacketDistributor.sendToPlayer(player, buildSyncPayload(level));
+    }
+
+    private static MiraSyncPayload buildSyncPayload(ServerLevel level) {
+        List<MiraSyncPayload.WindowEntry> entries = new ArrayList<>();
+        for (MiraData.MiraWindow w : MiraData.get(level).getAllWindows()) {
+            if (w.popped()) continue;
+            boolean anyLoadedIntact = false;
+            for (BlockPos p : w.blocks()) {
+                if (!level.isLoaded(p) || !level.getBlockState(p).isAir()) {
+                    anyLoadedIntact = true;
+                    break;
+                }
+            }
+            if (anyLoadedIntact) {
+                entries.add(new MiraSyncPayload.WindowEntry(w.id(), w.frontFace(), w.blocks()));
+            }
+        }
+        return new MiraSyncPayload(entries);
+    }
+
+    private static int computeIntactWindowsHash(ServerLevel level) {
+        int h = 1;
+        for (MiraData.MiraWindow w : MiraData.get(level).getAllWindows()) {
+            if (w.popped()) continue;
+            h = 31 * h + w.id();
+            h = 31 * h + w.blocks().size();
+        }
+        return h;
+    }
+
+    private static int computePayloadHash(MiraSyncPayload p) {
+        int h = 1;
+        for (MiraSyncPayload.WindowEntry w : p.windows()) {
+            h = 31 * h + w.id();
+            h = 31 * h + w.blocks().size();
+        }
+        return h;
     }
 
     public static void onLeftClickBlock(PlayerInteractEvent.LeftClickBlock event) {
@@ -242,6 +322,8 @@ public final class MiraManager {
         if (MiraData.get(level).isMiraBlock(pos)) return false;
         if (BarricadeData.get(level).isBarricade(pos)) return false;
         if (ShieldData.get(level).isShieldBlock(pos)) return false;
+        if (ThermiteData.get(level).isChargeBlock(pos) || BreachChargeData.get(level).isChargeBlock(pos)
+                || BanditData.get(level).isBattery(pos) || MuteData.get(level).isJammer(pos)) return false;
 
         if (ReinforcementManager.isValidReinforcedBlock(level, pos)) {
             return true;

@@ -166,6 +166,7 @@ public final class ThermiteManager {
 
     public static boolean canThermiteAffectClient(Level level, BlockPos pos, BlockState state) {
         if (state.isAir() || state.getDestroySpeed(level, pos) < 0f) return false;
+        if (ReinforcementManager.isClientPlacedGadgetBlock(level, pos, state)) return false;
         float pen = BreachConfig.THERMITE_PENETRATION.get().floatValue();
 
         if (ReinforcementManager.isClientArmoredBlock(level, pos, state)) {
@@ -307,6 +308,70 @@ public final class ThermiteManager {
      * Direct place-and-ignite helper (used by SquadMinionEntity AI bots to breach reinforced walls autonomously).
      * Places the physical 3D Thermite mat and starts its burn timer immediately, respecting Bandit & Mute counterplay.
      */
+    /** Autonomous entity Thermite deployment (used by Match Bots without requiring a human leader). */
+    public static boolean tryPlaceThermiteAsEntity(
+            ServerLevel level,
+            LivingEntity placer,
+            BlockPos clickedPos,
+            Direction clickedFace,
+            ItemStack stack
+    ) {
+        if (placer instanceof Player p) {
+            return tryPlaceThermite(level, p, clickedPos, clickedFace, stack);
+        }
+        BlockState state = level.getBlockState(clickedPos);
+        if (!canThermiteAffect(level, clickedPos, state)) return false;
+        BlockPos matPos = clickedPos.relative(clickedFace);
+        if (!isMatSpaceFree(level, matPos)) return false;
+
+        if (BreachConfig.MUTE_BLOCK_THERMITE.get()
+                && (MuteManager.isBlockJammed(level, clickedPos) || MuteManager.isBlockJammed(level, matPos))) {
+            level.playSound(null, clickedPos, SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.BLOCKS, 0.8f, 0.6f);
+            return false;
+        }
+
+        if (BreachConfig.BANDIT_DESTROY_THERMITE.get() && BanditManager.isBlockElectrified(level, clickedPos)) {
+            Vec3 front = Vec3.atCenterOf(matPos);
+            level.sendParticles(ParticleTypes.ELECTRIC_SPARK, front.x, front.y, front.z, 26, 0.35, 0.35, 0.35, 0.28);
+            level.playSound(null, matPos, SoundEvents.FIRE_EXTINGUISH, SoundSource.BLOCKS, 1.0f, 1.35f);
+            level.playSound(null, matPos, SoundEvents.ITEM_BREAK, SoundSource.BLOCKS, 0.9f, 0.8f);
+            return true;
+        }
+
+        int width = BreachConfig.THERMITE_WIDTH.get();
+        int height = BreachConfig.THERMITE_HEIGHT.get();
+        int depth = BreachConfig.THERMITE_DEPTH.get();
+        int burnTicks = BreachConfig.THERMITE_BURN_TICKS.get();
+
+        Direction uDir;
+        Direction vDir;
+        if (clickedFace.getAxis().isHorizontal()) {
+            uDir = clickedFace.getClockWise();
+            vDir = Direction.UP;
+        } else {
+            uDir = placer.getDirection().getClockWise();
+            vDir = placer.getDirection();
+            height = width;
+        }
+
+        if (BreachConfig.ENABLE_CHISEL_HOLES.get() && ModList.get().isLoaded("chiselsandbits")) {
+            ChiselCompat.placeThermiteChargeModel(level, matPos, clickedFace);
+        } else {
+            level.setBlock(matPos, Blocks.DEEPSLATE_TILES.defaultBlockState(), 3);
+        }
+
+        ThermiteData.PlacedThermite placed = ThermiteData.get(level).registerCharge(
+                placer.getUUID(), clickedPos, matPos, clickedFace, uDir, vDir
+        );
+        ACTIVE_CHARGES.add(new ActiveThermite(
+                level.dimension(), placed.id(), placed.ownerUuid(), placed.anchorPos(), placed.matPos(),
+                placed.attachedFace(), placed.uDir(), placed.vDir(), width, height, depth, burnTicks
+        ));
+        level.playSound(null, matPos, SoundEvents.IRON_TRAPDOOR_CLOSE, SoundSource.BLOCKS, 1.0f, 0.78f);
+        level.playSound(null, matPos, SoundEvents.TNT_PRIMED, SoundSource.BLOCKS, 0.95f, 1.25f);
+        return true;
+    }
+
     public static boolean tryPlaceThermite(
             ServerLevel level,
             Player player,
@@ -780,7 +845,10 @@ public final class ThermiteManager {
                     boolean wasReinforced = ReinforcementManager.isValidReinforcedBlock(level, pos);
                     boolean wasMira = miraData.isMiraBlock(pos);
                     if (wasReinforced) reinforcementData.removeBlock(pos);
-                    if (wasMira) miraData.removeBlock(pos);
+                    if (wasMira) {
+                        miraData.removeBlock(pos);
+                        MiraManager.syncAllToLevel(level);
+                    }
 
                     healthData.remove(pos);
                     level.destroyBlockProgress(pos.hashCode(), pos, -1);
@@ -873,6 +941,12 @@ public final class ThermiteManager {
     private static boolean canThermiteAffect(ServerLevel level, BlockPos pos, BlockState state) {
         if (state.isAir()) return false;
         if (state.getDestroySpeed(level, pos) < 0f) return false;
+        if (ThermiteData.get(level).isChargeBlock(pos)
+                || BreachChargeData.get(level).isChargeBlock(pos)
+                || BanditData.get(level).isBattery(pos)
+                || MuteData.get(level).isJammer(pos)) {
+            return false;
+        }
 
         if (BarricadeData.get(level).isBarricade(pos)) return true;
 

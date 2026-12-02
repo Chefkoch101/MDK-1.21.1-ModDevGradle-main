@@ -48,14 +48,14 @@ public final class RealisticReloadHandler {
     }
 
     private static void onGunReload(Event event) {
-        if (!BreachConfig.ENABLE_REALISTIC_MAG_DISCARD.get()) return;
-
         LivingEntity shooter = extractShooter(event);
         if (!(shooter instanceof ServerPlayer player) || player.level().isClientSide()) return;
-        if (BreachConfig.REALISTIC_RELOAD_IGNORE_CREATIVE.get() && player.getAbilities().instabuild) return;
 
         ItemStack gunStack = extractGunStack(event);
         if (gunStack == null || gunStack.isEmpty()) return;
+
+        if (!BreachConfig.ENABLE_REALISTIC_MAG_DISCARD.get()) return;
+        if (BreachConfig.REALISTIC_RELOAD_IGNORE_CREATIVE.get() && player.getAbilities().instabuild) return;
 
         Item gunItem = gunStack.getItem();
         Integer currentAmmo = invokeInt(gunItem, "getCurrentAmmoCount", gunStack);

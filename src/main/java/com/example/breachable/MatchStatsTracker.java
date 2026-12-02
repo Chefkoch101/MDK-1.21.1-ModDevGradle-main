@@ -103,6 +103,128 @@ public final class MatchStatsTracker {
         }
     }
 
+    public static void registerBotParticipant(UUID botId, String botName, String team) {
+        getOrCreate(ROUND_STATS, botId, botName, team);
+        getOrCreate(MATCH_STATS, botId, botName, team);
+    }
+
+    public static void recordEntityDamage(
+            UUID atkId,
+            String atkName,
+            String atkTeam,
+            UUID vicId,
+            String vicTeam,
+            float damage,
+            long gameTime
+    ) {
+        if (damage <= 0.01f || atkId.equals(vicId)) return;
+        if (!atkTeam.equals("ATK") && !atkTeam.equals("DEF")) return;
+        if (atkTeam.equals(vicTeam)) return;
+
+        float capped = Math.min(damage, 100.0f);
+        StatEntry r = getOrCreate(ROUND_STATS, atkId, atkName, atkTeam);
+        StatEntry m = getOrCreate(MATCH_STATS, atkId, atkName, atkTeam);
+        r.damage += capped;
+        m.damage += capped;
+
+        Map<UUID, HitRecord> hits = DAMAGE_HISTORY.computeIfAbsent(vicId, k -> new HashMap<>());
+        HitRecord rec = hits.computeIfAbsent(atkId, k -> new HitRecord());
+        rec.damage += capped;
+        rec.lastTick = gameTime;
+    }
+
+    public static KillOutcome recordEntityElimination(
+            ServerLevel level,
+            UUID vicId,
+            String vicName,
+            String vicTeam,
+            DamageSource source,
+            Map<UUID, String> teamMap,
+            long gameTime
+    ) {
+        getOrCreate(ROUND_STATS, vicId, vicName, vicTeam).deaths++;
+        getOrCreate(MATCH_STATS, vicId, vicName, vicTeam).deaths++;
+
+        UUID killerId = null;
+        Entity directAttacker = resolveAttackerEntity(source);
+        if (directAttacker != null && !directAttacker.getUUID().equals(vicId)) {
+            String atkTeam = teamMap.getOrDefault(directAttacker.getUUID(), "SPEC");
+            if ((atkTeam.equals("ATK") || atkTeam.equals("DEF")) && !atkTeam.equals(vicTeam)) {
+                killerId = directAttacker.getUUID();
+            }
+        }
+
+        Map<UUID, HitRecord> history = DAMAGE_HISTORY.remove(vicId);
+        if (killerId == null && history != null && !history.isEmpty()) {
+            long newestTick = -1L;
+            for (Map.Entry<UUID, HitRecord> e : history.entrySet()) {
+                if (gameTime - e.getValue().lastTick <= KILL_ATTRIBUTION_TICKS && e.getValue().lastTick > newestTick) {
+                    String t = teamMap.getOrDefault(e.getKey(), "SPEC");
+                    if (!t.equals(vicTeam) && (t.equals("ATK") || t.equals("DEF"))) {
+                        newestTick = e.getValue().lastTick;
+                        killerId = e.getKey();
+                    }
+                }
+            }
+        }
+
+        String killerName = null;
+        String killerTeam = "";
+        if (killerId != null) {
+            ServerPlayer killerPlayer = level.getServer().getPlayerList().getPlayer(killerId);
+            killerTeam = teamMap.getOrDefault(killerId, "SPEC");
+            killerName = killerPlayer != null ? killerPlayer.getGameProfile().getName() : findKnownName(killerId);
+            StatEntry rk = getOrCreate(ROUND_STATS, killerId, killerName, killerTeam);
+            StatEntry mk = getOrCreate(MATCH_STATS, killerId, killerName, killerTeam);
+            rk.kills++;
+            rk.score += POINTS_KILL;
+            mk.kills++;
+            mk.score += POINTS_KILL;
+        }
+
+        List<String> assistNames = new ArrayList<>();
+        if (history != null) {
+            for (Map.Entry<UUID, HitRecord> e : history.entrySet()) {
+                UUID aid = e.getKey();
+                if (aid.equals(killerId) || aid.equals(vicId)) continue;
+                HitRecord hr = e.getValue();
+                if (hr.damage < ASSIST_MIN_DAMAGE || (gameTime - hr.lastTick) > KILL_ATTRIBUTION_TICKS) continue;
+                String aTeam = teamMap.getOrDefault(aid, "SPEC");
+                if (aTeam.equals(vicTeam) || (!aTeam.equals("ATK") && !aTeam.equals("DEF"))) continue;
+
+                ServerPlayer ap = level.getServer().getPlayerList().getPlayer(aid);
+                String aName = ap != null ? ap.getGameProfile().getName() : findKnownName(aid);
+                StatEntry ra = getOrCreate(ROUND_STATS, aid, aName, aTeam);
+                StatEntry ma = getOrCreate(MATCH_STATS, aid, aName, aTeam);
+                ra.assists++;
+                ra.score += POINTS_ASSIST;
+                ma.assists++;
+                ma.score += POINTS_ASSIST;
+                assistNames.add(aName);
+            }
+        }
+
+        return new KillOutcome(killerName, killerTeam, assistNames);
+    }
+
+    public static void recordBotPlant(UUID botId, String botName, String team) {
+        StatEntry r = getOrCreate(ROUND_STATS, botId, botName, team);
+        StatEntry m = getOrCreate(MATCH_STATS, botId, botName, team);
+        r.plants++;
+        r.score += POINTS_PLANT;
+        m.plants++;
+        m.score += POINTS_PLANT;
+    }
+
+    public static void recordBotDefuse(UUID botId, String botName, String team) {
+        StatEntry r = getOrCreate(ROUND_STATS, botId, botName, team);
+        StatEntry m = getOrCreate(MATCH_STATS, botId, botName, team);
+        r.defuses++;
+        r.score += POINTS_DEFUSE;
+        m.defuses++;
+        m.score += POINTS_DEFUSE;
+    }
+
     public static void syncPlayerTeam(ServerPlayer sp, String team) {
         StatEntry m = MATCH_STATS.get(sp.getUUID());
         if (m != null) m.team = team;
@@ -153,8 +275,8 @@ public final class MatchStatsTracker {
         getOrCreate(ROUND_STATS, vicId, vicName, vicTeam).deaths++;
         getOrCreate(MATCH_STATS, vicId, vicName, vicTeam).deaths++;
 
-        // Resolve direct attacker (gun, projectile, or explosion)
-        ServerPlayer directAttacker = resolveAttacker(source);
+        // Resolve direct attacker (player, match bot, projectile, or explosion)
+        Entity directAttacker = resolveAttackerEntity(source);
         UUID killerId = null;
         if (directAttacker != null && !directAttacker.getUUID().equals(vicId)) {
             String atkTeam = teamMap.getOrDefault(directAttacker.getUUID(), "SPEC");
@@ -374,6 +496,19 @@ public final class MatchStatsTracker {
                 sp.sendSystemMessage(line);
             }
         }
+    }
+
+    @Nullable
+    public static Entity resolveAttackerEntity(DamageSource source) {
+        Entity attacker = source.getEntity();
+        if (attacker instanceof ServerPlayer || attacker instanceof SquadMinionEntity) return attacker;
+        Entity direct = source.getDirectEntity();
+        if (direct instanceof ServerPlayer || direct instanceof SquadMinionEntity) return direct;
+        if (direct instanceof Projectile proj) {
+            Entity owner = proj.getOwner();
+            if (owner instanceof ServerPlayer || owner instanceof SquadMinionEntity) return owner;
+        }
+        return null;
     }
 
     @Nullable

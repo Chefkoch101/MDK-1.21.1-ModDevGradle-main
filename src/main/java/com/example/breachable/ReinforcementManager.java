@@ -35,7 +35,7 @@ import java.util.function.Predicate;
 public final class ReinforcementManager {
     private static final int SLAT_HEIGHT_BITS = 4;
     private static final List<ActiveDeployment> ACTIVE_DEPLOYMENTS = new ArrayList<>();
-    private record ClientArmorCacheEntry(boolean armored, long expiresMs) {}
+    private record ClientArmorCacheEntry(boolean armored, boolean placedGadget, long expiresMs) {}
     private static final Map<Long, ClientArmorCacheEntry> CLIENT_ARMOR_CACHE = new ConcurrentHashMap<>();
 
     private record WallPanel(
@@ -289,33 +289,45 @@ public final class ReinforcementManager {
      * Client-safe armored block check: detects iron blocks and chiseled Reinforcements/Mira/Shields
      * (whose C&B BlockEntity NBT contains minecraft:netherite_block) without touching server SavedData.
      */
-    public static boolean isClientArmoredBlock(Level level, BlockPos pos, BlockState state) {
-        if (state.is(Blocks.IRON_BLOCK) || state.is(Blocks.OBSIDIAN)
-                || state.is(Blocks.REINFORCED_DEEPSLATE) || state.is(Blocks.NETHERITE_BLOCK)) {
-            return true;
-        }
+    private static ClientArmorCacheEntry inspectClientChiselBlock(Level level, BlockPos pos, BlockState state) {
         if (!BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace().equals("chiselsandbits")) {
-            return false;
+            return new ClientArmorCacheEntry(false, false, Long.MAX_VALUE);
         }
         long key = pos.asLong();
         long now = System.currentTimeMillis();
         ClientArmorCacheEntry cached = CLIENT_ARMOR_CACHE.get(key);
         if (cached != null && now < cached.expiresMs()) {
-            return cached.armored();
+            return cached;
         }
         if (CLIENT_ARMOR_CACHE.size() > 512) {
             CLIENT_ARMOR_CACHE.clear();
         }
         boolean armored = false;
+        boolean gadget = false;
         try {
             BlockEntity be = level.getBlockEntity(pos);
             if (be != null) {
                 String nbt = be.saveWithoutMetadata(level.registryAccess()).toString();
                 armored = nbt.contains("minecraft:netherite_block");
+                gadget = nbt.contains("minecraft:redstone_block") || nbt.contains("minecraft:copper_block");
             }
         } catch (Throwable ignored) {}
-        CLIENT_ARMOR_CACHE.put(key, new ClientArmorCacheEntry(armored, now + 250L));
-        return armored;
+        ClientArmorCacheEntry entry = new ClientArmorCacheEntry(armored, gadget, now + 250L);
+        CLIENT_ARMOR_CACHE.put(key, entry);
+        return entry;
+    }
+
+    public static boolean isClientArmoredBlock(Level level, BlockPos pos, BlockState state) {
+        if (state.is(Blocks.IRON_BLOCK) || state.is(Blocks.OBSIDIAN)
+                || state.is(Blocks.REINFORCED_DEEPSLATE) || state.is(Blocks.NETHERITE_BLOCK)) {
+            return true;
+        }
+        return inspectClientChiselBlock(level, pos, state).armored();
+    }
+
+    /** Detects chiseled placed gadgets (Thermite mats, Breach Charges, Mute Jammers, Bandit Batteries) on the client. */
+    public static boolean isClientPlacedGadgetBlock(Level level, BlockPos pos, BlockState state) {
+        return inspectClientChiselBlock(level, pos, state).placedGadget();
     }
 
     @Nullable
@@ -420,6 +432,7 @@ public final class ReinforcementManager {
         float destroySpeed = state.getDestroySpeed(level, pos);
         if (destroySpeed < 0f) return false;
         if (isClientArmoredBlock(level, pos, state)) return false;
+        if (isClientPlacedGadgetBlock(level, pos, state)) return false;
 
         float maxHardness = BreachConfig.REINFORCEMENT_MAX_SOURCE_HARDNESS.get().floatValue();
         BreachConfig.BlockSpec spec = BreachConfig.getBlockSpec(state);
@@ -445,6 +458,7 @@ public final class ReinforcementManager {
         if (isValidReinforcedBlock(level, pos)) return false;
         if (MiraData.get(level).isMiraBlock(pos)) return false;
         if (BanditData.get(level).isBattery(pos) || MuteData.get(level).isJammer(pos)) return false;
+        if (ThermiteData.get(level).isChargeBlock(pos) || BreachChargeData.get(level).isChargeBlock(pos)) return false;
 
         float maxHardness = BreachConfig.REINFORCEMENT_MAX_SOURCE_HARDNESS.get().floatValue();
         BreachConfig.BlockSpec spec = BreachConfig.getBlockSpec(state);

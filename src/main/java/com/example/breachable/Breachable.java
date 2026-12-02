@@ -387,6 +387,8 @@ public class Breachable {
 
         NeoForge.EVENT_BUS.addListener(MiraManager::onServerTick);
         NeoForge.EVENT_BUS.addListener(MiraManager::onLeftClickBlock);
+        NeoForge.EVENT_BUS.addListener(MiraManager::onPlayerLogin);
+        NeoForge.EVENT_BUS.addListener(MiraManager::onPlayerChangedDimension);
 
         NeoForge.EVENT_BUS.addListener(MuteManager::onServerTick);
         NeoForge.EVENT_BUS.addListener(MuteManager::onRightClickBlock);

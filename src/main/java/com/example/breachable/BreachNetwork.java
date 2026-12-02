@@ -95,6 +95,11 @@ public final class BreachNetwork {
                 SquadConfigActionPayload.STREAM_CODEC,
                 BreachNetwork::handleSquadConfigAction
         );
+        registrar.playToClient(
+                MiraSyncPayload.TYPE,
+                MiraSyncPayload.STREAM_CODEC,
+                BreachNetwork::handleMiraSync
+        );
     }
 
     private static void handlePulsePing(PulsePingPayload payload, IPayloadContext context) {
@@ -183,5 +188,9 @@ public final class BreachNetwork {
                 SquadManager.handleConfigAction(serverPlayer, payload);
             }
         });
+    }
+
+    private static void handleMiraSync(MiraSyncPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> MiraClientState.update(payload));
     }
 }

@@ -33,6 +33,6 @@ public class PulseSensorItem extends Item {
 
     @Override
     public UseAnim getUseAnimation(ItemStack stack) {
-        return UseAnim.TOOT_HORN;
+        return UseAnim.NONE;
     }
 }

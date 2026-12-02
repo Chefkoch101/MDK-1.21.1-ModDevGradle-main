@@ -140,6 +140,20 @@ public final class BreachCommands {
                                                                 IntegerArgumentType.getInteger(ctx, "floors"),
                                                                 StringArgumentType.getString(ctx, "theme"),
                                                                 StringArgumentType.getString(ctx, "seed"))))))))
+                .then(Commands.literal("bots")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.argument("atk", IntegerArgumentType.integer(0, MatchManager.MAX_BOTS_PER_TEAM))
+                                .then(Commands.argument("def", IntegerArgumentType.integer(0, MatchManager.MAX_BOTS_PER_TEAM))
+                                        .executes(ctx -> {
+                                            int atk = IntegerArgumentType.getInteger(ctx, "atk");
+                                            int def = IntegerArgumentType.getInteger(ctx, "def");
+                                            MatchManager.setMatchBotCounts(ctx.getSource().getLevel(), atk, def);
+                                            ctx.getSource().sendSuccess(
+                                                    () -> Component.translatable("cmd.breachable.bots_set", atk, def),
+                                                    true
+                                            );
+                                            return 1;
+                                        }))))
                 .then(Commands.literal("squad")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();

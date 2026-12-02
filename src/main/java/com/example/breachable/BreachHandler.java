@@ -55,7 +55,10 @@ public final class BreachHandler {
         BlockHealthData.get(level).remove(pos);
         ReinforcementData.get(level).removeBlock(pos);
         BarricadeData.get(level).removeBlock(pos);
-        MiraData.get(level).removeBlock(pos);
+        if (MiraData.get(level).isMiraBlock(pos)) {
+            MiraData.get(level).removeBlock(pos);
+            MiraManager.syncAllToLevel(level);
+        }
         BanditData.get(level).removeBattery(pos);
         MuteData.get(level).removeJammer(pos);
         BreachChargeData.get(level).removeAt(pos);

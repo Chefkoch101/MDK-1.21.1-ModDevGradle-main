@@ -117,10 +117,19 @@ public final class PulseSensorManager {
                 if (target instanceof ReconDroneEntity) continue;
 
                 boolean isPlayer = target instanceof Player;
-                if (!isPlayer && !detectMobs) continue;
+                boolean isBot = target instanceof SquadMinionEntity;
+                if (!isPlayer && !isBot && !detectMobs) continue;
 
-                if (isPlayer && !detectSameTeam && scannerTeam != null && scannerTeam.equals(target.getTeam())) {
+                if ((isPlayer || isBot) && !detectSameTeam && scannerTeam != null && scannerTeam.equals(target.getTeam())) {
                     continue;
+                }
+                if (isBot && !detectSameTeam) {
+                    SquadMinionEntity bot = (SquadMinionEntity) target;
+                    String mySide = MatchManager.getPlayerTeam(scanner.getUUID());
+                    if (scanner.getUUID().equals(bot.getLeaderUuid())
+                            || ((mySide.equals("ATK") || mySide.equals("DEF")) && mySide.equals(bot.getMatchSide()))) {
+                        continue;
+                    }
                 }
 
                 Vec3 chestPos = target.position().add(0, target.getBbHeight() * 0.58, 0);
@@ -130,7 +139,7 @@ public final class PulseSensorManager {
                 double dist = Math.sqrt(distSq);
                 if (dist < closestDist) closestDist = dist;
 
-                pings.add(new PulsePingPayload.Ping(chestPos.x, chestPos.y, chestPos.z, (float) dist, isPlayer));
+                pings.add(new PulsePingPayload.Ping(chestPos.x, chestPos.y, chestPos.z, (float) dist, isPlayer || isBot));
             }
 
             PacketDistributor.sendToPlayer(scanner, new PulsePingPayload(true, false, false, false, pings));

@@ -8,6 +8,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.scores.Team;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -43,11 +44,13 @@ public final class SignalHackerManager {
     }
 
     private static final Map<UUID, ActiveCall> ACTIVE_CALLS = new HashMap<>();
+    private static final Map<UUID, ActiveCall> ACTIVE_BOT_CALLS = new HashMap<>();
 
     private SignalHackerManager() {}
 
     public static void clearAll() {
         ACTIVE_CALLS.clear();
+        ACTIVE_BOT_CALLS.clear();
     }
 
     public static boolean isRinging(UUID playerUuid) {
@@ -78,6 +81,25 @@ public final class SignalHackerManager {
             target.displayClientMessage(Component.translatable("msg.breachable.call_incoming", String.format("%.1f", ringTicks / 20.0f)), true);
         }
 
+        // Also ring enemy Match Bots / Squad Minions so Dokkaebi works seamlessly in Solo Bot matches!
+        String hackerMatchSide = MatchManager.getPlayerTeam(hacker.getUUID());
+        for (Entity entity : level.getAllEntities()) {
+            if (!(entity instanceof SquadMinionEntity bot) || !bot.isAlive()) continue;
+            if (hacker.getUUID().equals(bot.getLeaderUuid())) continue;
+            if (hackerTeam != null && hackerTeam.equals(bot.getTeam())) continue;
+            if ((hackerMatchSide.equals("ATK") || hackerMatchSide.equals("DEF")) && hackerMatchSide.equals(bot.getMatchSide())) {
+                continue;
+            }
+            if (blockedByMute && MuteManager.isBlockJammed(level, bot.blockPosition())) {
+                muted++;
+                continue;
+            }
+            ACTIVE_BOT_CALLS.put(bot.getUUID(), new ActiveCall(hacker.getUUID(), ringTicks, bot.getX(), bot.getZ()));
+            called++;
+            level.playSound(null, bot.blockPosition(), SoundEvents.NOTE_BLOCK_BIT.value(), SoundSource.PLAYERS, 1.15f, 1.85f);
+            level.sendParticles(ParticleTypes.ELECTRIC_SPARK, bot.getX(), bot.getY() + 1.1, bot.getZ(), 6, 0.22, 0.25, 0.22, 0.05);
+        }
+
         if (called > 0) {
             hacker.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.85f, 1.45f);
             hacker.displayClientMessage(Component.translatable("msg.breachable.hack_sent", called), true);
@@ -87,7 +109,7 @@ public final class SignalHackerManager {
         if (muted > 0) {
             hacker.playNotifySound(SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.PLAYERS, 0.7f, 0.6f);
             hacker.displayClientMessage(Component.translatable("msg.breachable.hack_all_jammed"), true);
-            return true;
+            return false;
         }
 
         hacker.displayClientMessage(Component.translatable("msg.breachable.hack_no_targets"), true);
@@ -95,7 +117,7 @@ public final class SignalHackerManager {
     }
 
     public static void onServerTick(ServerTickEvent.Post event) {
-        if (ACTIVE_CALLS.isEmpty()) return;
+        if (ACTIVE_CALLS.isEmpty() && ACTIVE_BOT_CALLS.isEmpty()) return;
 
         long gameTime = event.getServer().getTickCount();
         int silenceNeeded = Math.max(10, BreachConfig.SIGNAL_HACKER_SILENCE_TICKS.get());
@@ -179,6 +201,56 @@ public final class SignalHackerManager {
                 triggerOverloadExplosion(item.getKey(), item.getValue());
             }
         }
+
+        // Tick ringing enemy bots (audible buzzing + sparks through walls; battery overload if ring expires)
+        if (!ACTIVE_BOT_CALLS.isEmpty()) {
+            Iterator<Map.Entry<UUID, ActiveCall>> bit = ACTIVE_BOT_CALLS.entrySet().iterator();
+            while (bit.hasNext()) {
+                Map.Entry<UUID, ActiveCall> entry = bit.next();
+                UUID botId = entry.getKey();
+                ActiveCall call = entry.getValue();
+
+                SquadMinionEntity bot = null;
+                ServerLevel botLevel = null;
+                for (ServerLevel sl : event.getServer().getAllLevels()) {
+                    Entity e = sl.getEntity(botId);
+                    if (e instanceof SquadMinionEntity found && found.isAlive()) {
+                        bot = found;
+                        botLevel = sl;
+                        break;
+                    }
+                }
+                if (bot == null || botLevel == null) {
+                    bit.remove();
+                    continue;
+                }
+                if (blockedByMute && MuteManager.isBlockJammed(botLevel, bot.blockPosition())) {
+                    botLevel.playSound(null, bot.blockPosition(), SoundEvents.FIRE_EXTINGUISH, SoundSource.PLAYERS, 0.5f, 1.5f);
+                    bit.remove();
+                    continue;
+                }
+                int tickMod = (int) (gameTime % 16L);
+                if (tickMod == 0) {
+                    botLevel.playSound(null, bot.blockPosition(), SoundEvents.NOTE_BLOCK_BIT.value(), SoundSource.PLAYERS, 1.15f, 1.85f);
+                    botLevel.sendParticles(ParticleTypes.ELECTRIC_SPARK, bot.getX(), bot.getY() + 1.0, bot.getZ(), 4, 0.22, 0.25, 0.22, 0.04);
+                } else if (tickMod == 3) {
+                    botLevel.playSound(null, bot.blockPosition(), SoundEvents.NOTE_BLOCK_BIT.value(), SoundSource.PLAYERS, 1.15f, 1.45f);
+                }
+                call.ticksRemaining--;
+                if (call.ticksRemaining <= 0) {
+                    ServerPlayer hacker = call.hackerUuid != null ? event.getServer().getPlayerList().getPlayer(call.hackerUuid) : null;
+                    Vec3 p = bot.position().add(0, 1.0, 0);
+                    botLevel.sendParticles(ParticleTypes.EXPLOSION, p.x, p.y, p.z, 2, 0.15, 0.15, 0.15, 0.0);
+                    botLevel.sendParticles(ParticleTypes.ELECTRIC_SPARK, p.x, p.y, p.z, 18, 0.3, 0.3, 0.3, 0.2);
+                    botLevel.playSound(null, bot.blockPosition(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 0.9f, 1.65f);
+                    float dmg = BreachConfig.SIGNAL_HACKER_OVERLOAD_DAMAGE.get().floatValue();
+                    if (dmg > 0.0f) {
+                        bot.hurt(botLevel.damageSources().explosion(hacker, hacker), dmg);
+                    }
+                    bit.remove();
+                }
+            }
+        }
     }
 
     private static void triggerOverloadExplosion(ServerPlayer target, @Nullable UUID hackerUuid) {
@@ -203,6 +275,8 @@ public final class SignalHackerManager {
     public static void onPlayerDeath(LivingDeathEvent event) {
         if (event.getEntity() instanceof ServerPlayer sp) {
             ACTIVE_CALLS.remove(sp.getUUID());
+        } else if (event.getEntity() instanceof SquadMinionEntity bot) {
+            ACTIVE_BOT_CALLS.remove(bot.getUUID());
         }
     }
 

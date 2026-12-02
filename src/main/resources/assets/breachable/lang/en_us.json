@@ -350,5 +350,8 @@
   "bar.breachable.placing_thermite": "§6[PLACING THERMITE]",
   "msg.breachable.thermite_placed": "§6Exothermic Charge placed — trigger with Remote Detonator!",
   "msg.breachable.thermite_cancelled": "§cExothermic Charge placement cancelled!",
-  "msg.breachable.thermite_zapped": "§b[SHOCK] Exothermic Charge destroyed by electricity!"
+  "msg.breachable.thermite_zapped": "§b[SHOCK] Exothermic Charge destroyed by electricity!",
+  "gui.breachable.bots.atk_count": "§6ATK Bots: §f%s",
+  "gui.breachable.bots.def_count": "§bDEF Bots: §f%s",
+  "cmd.breachable.bots_set": "§a[Breachable] §fMatch bots set: §6%s ATK §7| §b%s DEF §7(with random team kits)."
 }

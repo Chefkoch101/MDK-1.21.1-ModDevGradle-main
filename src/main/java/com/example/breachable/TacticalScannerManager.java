@@ -212,9 +212,18 @@ public final class TacticalScannerManager {
                 if (target instanceof ReconDroneEntity) continue;
 
                 boolean isPlayer = target instanceof Player;
-                if (!isPlayer && !detectMobs) continue;
+                boolean isBot = target instanceof SquadMinionEntity;
+                if (!isPlayer && !isBot && !detectMobs) continue;
 
-                boolean isMate = isPlayer && myTeam != null && myTeam.equals(target.getTeam());
+                boolean isMate = (isPlayer || isBot) && myTeam != null && myTeam.equals(target.getTeam());
+                if (!isMate && isBot) {
+                    SquadMinionEntity bot = (SquadMinionEntity) target;
+                    String mySide = MatchManager.getPlayerTeam(player.getUUID());
+                    if (player.getUUID().equals(bot.getLeaderUuid())
+                            || ((mySide.equals("ATK") || mySide.equals("DEF")) && mySide.equals(bot.getMatchSide()))) {
+                        isMate = true;
+                    }
+                }
                 if (isMate && !detectSameTeam) continue;
 
                 Vec3 chestPos = target.position().add(0, target.getBbHeight() * 0.62, 0);
@@ -234,6 +243,8 @@ public final class TacticalScannerManager {
 
                 if (target instanceof ServerPlayer scannedPlayer && !isMate) {
                     MatchManager.onEnemyScanned(level, player, scannedPlayer.getUUID());
+                } else if (target instanceof SquadMinionEntity scannedBot && scannedBot.isMatchBot() && !isMate) {
+                    MatchManager.onEnemyScanned(level, player, scannedBot.getUUID());
                 }
 
                 MedSystemCompat.LimbSnapshot med = MedSystemCompat.readLimbs(target);
@@ -241,7 +252,7 @@ public final class TacticalScannerManager {
 
                 String displayName = isPlayer
                         ? ((Player) target).getGameProfile().getName()
-                        : target.getDisplayName().getString();
+                        : (isBot ? ((SquadMinionEntity) target).getBotCallsign() : target.getDisplayName().getString());
 
                 found.add(new TacticalScanPayload.TargetInfo(
                         target.getId(),
@@ -250,7 +261,7 @@ public final class TacticalScannerManager {
                         chestPos.z,
                         (float) dist,
                         displayName,
-                        isPlayer,
+                        isPlayer || isBot,
                         isMate,
                         med.hasMedSystem() ? med.totalHp() : target.getHealth(),
                         med.hasMedSystem() ? med.totalMaxHp() : target.getMaxHealth(),

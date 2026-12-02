@@ -145,6 +145,10 @@ public class MiraData extends SavedData {
         }
     }
 
+    public List<MiraWindow> getAllWindows() {
+        return new ArrayList<>(windows.values());
+    }
+
     public int getWindowCount() {
         return windows.size();
     }

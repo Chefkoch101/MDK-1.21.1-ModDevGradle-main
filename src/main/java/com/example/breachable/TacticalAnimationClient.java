@@ -32,6 +32,7 @@ import net.neoforged.neoforge.client.event.RenderPlayerEvent;
 import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
 import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
+import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import org.jetbrains.annotations.Nullable;
 
@@ -46,6 +47,7 @@ import org.jetbrains.annotations.Nullable;
 @EventBusSubscriber(modid = Breachable.MOD_ID, bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
 public final class TacticalAnimationClient {
     private static final long DETONATOR_ANIM_MS = 360L;
+    private static final long HACKER_POST_SEND_MS = 950L;
 
     @Nullable
     private static Player currentRenderingPlayer = null;
@@ -53,7 +55,11 @@ public final class TacticalAnimationClient {
     private static float lastThermiteEquip = 0.0F;
     private static float activeThermiteFoldOverride = -1.0F;
     private static boolean activeThermiteLedOverride = false;
+    private static int activeHackerScreenFrame = -1;
+    private static float pulseOpenOverride = -1.0F;
+    private static boolean scannerActiveRender = false;
     private static long detonatorAnimStartMs = 0L;
+    private static long hackerSentAnimStartMs = 0L;
 
     private TacticalAnimationClient() {}
 
@@ -88,12 +94,34 @@ public final class TacticalAnimationClient {
         return ((System.currentTimeMillis() / 650L) & 1L) == 0L;
     }
 
+    public static int getActiveHackerScreenFrame() {
+        return activeHackerScreenFrame;
+    }
+
+    public static void notifySignalHackerSent() {
+        hackerSentAnimStartMs = System.currentTimeMillis();
+    }
+
+    public static float getPulseOpenOverride() {
+        return pulseOpenOverride;
+    }
+
+    public static boolean isScannerActiveRender() {
+        return scannerActiveRender;
+    }
+
     @SubscribeEvent
     public static void registerLayerDefinitions(EntityRenderersEvent.RegisterLayerDefinitions event) {
         event.registerLayerDefinition(DefuserModel.LAYER_LOCATION, DefuserModel::createBodyLayer);
         event.registerLayerDefinition(ThermiteModel.LAYER_LOCATION, ThermiteModel::createBodyLayer);
+        event.registerLayerDefinition(SignalHackerModel.LAYER_LOCATION, SignalHackerModel::createBodyLayer);
+        event.registerLayerDefinition(PulseSensorModel.LAYER_LOCATION, PulseSensorModel::createBodyLayer);
+        event.registerLayerDefinition(TacticalScannerModel.LAYER_LOCATION, TacticalScannerModel::createBodyLayer);
         DefuserItemRenderer.invalidateModel();
         ThermiteItemRenderer.invalidateModel();
+        SignalHackerItemRenderer.invalidateModel();
+        PulseSensorItemRenderer.invalidateModel();
+        TacticalScannerItemRenderer.invalidateModel();
     }
 
     @SubscribeEvent
@@ -311,6 +339,123 @@ public final class TacticalAnimationClient {
                 return true;
             }
         }, Breachable.BREACH_DETONATOR_ITEM.get());
+
+        // 5. Signal Hacker (Dokkaebi Logic Bomb Tablet): 3D rugged white tablet + live target-select & call animation
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return SignalHackerItemRenderer.getInstance();
+            }
+
+            @Override
+            public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+                return HumanoidModel.ArmPose.CROSSBOW_HOLD;
+            }
+
+            @Override
+            public boolean applyForgeHandTransform(
+                    PoseStack poseStack,
+                    LocalPlayer player,
+                    HumanoidArm arm,
+                    ItemStack itemInHand,
+                    float partialTick,
+                    float equipProcess,
+                    float swingProcess
+            ) {
+                lastPartialTick = partialTick;
+                int side = (arm == HumanoidArm.RIGHT) ? 1 : -1;
+                float sway = Mth.sin((player.tickCount + partialTick) * 0.08F) * 0.008F;
+
+                poseStack.translate(side * 0.40F, -0.44F + equipProcess * -0.58F + sway, -0.74F);
+                poseStack.mulPose(Axis.YP.rotationDegrees(side * -16.0F));
+                poseStack.mulPose(Axis.XP.rotationDegrees(-14.0F - equipProcess * 25.0F));
+                if (swingProcess > 0.0F) {
+                    float swing = Mth.sin(Mth.sqrt(swingProcess) * Mth.PI);
+                    poseStack.translate(0.0F, -0.04F * swing, -0.06F * swing);
+                }
+                return true;
+            }
+        }, Breachable.SIGNAL_HACKER_ITEM.get());
+
+        // 6. Pulse Cardiac Sensor: 3D folding sensor + translucent glowing green radar glass
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return PulseSensorItemRenderer.getInstance();
+            }
+
+            @Override
+            public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+                if (entity.isUsingItem() && entity.getUseItem() == stack) {
+                    return HumanoidModel.ArmPose.CROSSBOW_HOLD;
+                }
+                return HumanoidModel.ArmPose.ITEM;
+            }
+
+            @Override
+            public boolean applyForgeHandTransform(
+                    PoseStack poseStack,
+                    LocalPlayer player,
+                    HumanoidArm arm,
+                    ItemStack itemInHand,
+                    float partialTick,
+                    float equipProcess,
+                    float swingProcess
+            ) {
+                lastPartialTick = partialTick;
+                int side = (arm == HumanoidArm.RIGHT) ? 1 : -1;
+                float sway = Mth.sin((player.tickCount + partialTick) * 0.08F) * 0.008F;
+
+                poseStack.translate(side * 0.44F, -0.46F + equipProcess * -0.58F + sway, -0.74F);
+                poseStack.mulPose(Axis.YP.rotationDegrees(side * -18.0F));
+                poseStack.mulPose(Axis.XP.rotationDegrees(-10.0F - equipProcess * 25.0F));
+                if (swingProcess > 0.0F) {
+                    float swing = Mth.sin(Mth.sqrt(swingProcess) * Mth.PI);
+                    poseStack.translate(0.0F, -0.04F * swing, -0.06F * swing);
+                }
+                return true;
+            }
+        }, Breachable.PULSE_SENSOR_ITEM.get());
+
+        // 7. Tactical Target Scanner: 3D widescreen emerald visor-tablet + translucent green HUD glass
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return TacticalScannerItemRenderer.getInstance();
+            }
+
+            @Override
+            public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+                if (entity.isUsingItem() && entity.getUseItem() == stack) {
+                    return HumanoidModel.ArmPose.CROSSBOW_HOLD;
+                }
+                return HumanoidModel.ArmPose.ITEM;
+            }
+
+            @Override
+            public boolean applyForgeHandTransform(
+                    PoseStack poseStack,
+                    LocalPlayer player,
+                    HumanoidArm arm,
+                    ItemStack itemInHand,
+                    float partialTick,
+                    float equipProcess,
+                    float swingProcess
+            ) {
+                lastPartialTick = partialTick;
+                int side = (arm == HumanoidArm.RIGHT) ? 1 : -1;
+                float sway = Mth.sin((player.tickCount + partialTick) * 0.08F) * 0.008F;
+
+                poseStack.translate(side * 0.42F, -0.46F + equipProcess * -0.58F + sway, -0.74F);
+                poseStack.mulPose(Axis.YP.rotationDegrees(side * -16.0F));
+                poseStack.mulPose(Axis.XP.rotationDegrees(-12.0F - equipProcess * 25.0F));
+                if (swingProcess > 0.0F) {
+                    float swing = Mth.sin(Mth.sqrt(swingProcess) * Mth.PI);
+                    poseStack.translate(0.0F, -0.04F * swing, -0.06F * swing);
+                }
+                return true;
+            }
+        }, Breachable.TACTICAL_SCANNER_ITEM.get());
     }
 
     /**
@@ -394,6 +539,200 @@ public final class TacticalAnimationClient {
         renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, rightHandX, rightHandY, rightHandZ);
     }
 
+    /**
+     * Renders Dokkaebi's iconic first-person Logic Bomb animation with BOTH real player hands:
+     * - Left hand grips the left edge of the rugged white 3D tablet steady.
+     * - Right hand taps rapidly down the 5 operator targets on screen as each checks off live,
+     *   then drops to the bottom-right EXECUTE button and triggers the pulsing Logic Bomb broadcast screen!
+     */
+    private static void renderFirstPersonSignalHacker(
+            LocalPlayer player,
+            ItemStack hackerStack,
+            PoseStack poseStack,
+            MultiBufferSource buffer,
+            int packedLight,
+            float partialTick,
+            boolean postSendMode
+    ) {
+        float raise;
+        float tapRecoilX = 0.0F;
+        float tapRecoilZ = 0.0F;
+        float rightHandX;
+        float rightHandY;
+        float rightHandZ;
+        int frame;
+
+        if (!postSendMode) {
+            int total = Math.max(10, hackerStack.getUseDuration(player));
+            float remaining = Math.max(0.0F, player.getUseItemRemainingTicks() - partialTick);
+            float progress = Mth.clamp((total - remaining) / (float) total, 0.0F, 1.0F);
+            frame = SignalHackerItemRenderer.frameForProgress(progress);
+
+            raise = smoothStep(progress / 0.16F);
+
+            if (progress >= 0.14F && progress < 0.74F) {
+                // 5 crisp target-selection taps descending down the target checklist!
+                float selFrac = (progress - 0.14F) / 0.60F; // 0..1 across 5 targets
+                float slotFloat = selFrac * 5.0F;
+                int slotIdx = Math.min(4, (int) slotFloat);
+                float sub = slotFloat - slotIdx;
+                float tapImpulse = Mth.sin(Mth.clamp(sub * 1.45F, 0.0F, 1.0F) * Mth.PI);
+
+                // Right hand moves inward slightly to tap each target checkbox, stepping downward per target
+                rightHandX = Mth.lerp(tapImpulse, 0.34F, 0.21F);
+                rightHandY = 0.03F - (slotIdx * 0.034F) - tapImpulse * 0.012F;
+                rightHandZ = -0.64F - tapImpulse * 0.055F;
+
+                tapRecoilX = tapImpulse * 1.8F;
+                tapRecoilZ = tapImpulse * 0.012F;
+            } else if (progress >= 0.74F && progress < 0.90F) {
+                // Move right thumb down to bottom-right EXECUTE button and press firmly!
+                float execFrac = (progress - 0.74F) / 0.16F;
+                float press = Mth.sin(execFrac * Mth.PI);
+                rightHandX = Mth.lerp(press, 0.34F, 0.26F);
+                rightHandY = Mth.lerp(press, -0.09F, -0.14F);
+                rightHandZ = -0.64F - press * 0.065F;
+
+                tapRecoilX = press * 3.2F;
+                tapRecoilZ = press * 0.022F;
+            } else {
+                // Hold edges cleanly during raise and final Logic Bomb flash
+                float buzz = progress >= 0.90F ? Mth.sin(progress * 110.0F) * 0.005F : 0.0F;
+                rightHandX = 0.37F + buzz;
+                rightHandY = Mth.lerp(raise, -0.42F, -0.05F);
+                rightHandZ = -0.63F;
+            }
+        } else {
+            // Brief 700ms post-send Logic Bomb flash & smooth lower back to carry stance
+            long elapsed = System.currentTimeMillis() - hackerSentAnimStartMs;
+            float t = Mth.clamp(elapsed / (float) HACKER_POST_SEND_MS, 0.0F, 1.0F);
+            float lower = t > 0.55F ? smoothStep((t - 0.55F) / 0.45F) : 0.0F;
+            raise = 1.0F - lower;
+            frame = (((System.currentTimeMillis() / 110L) & 1L) == 0L) ? 6 : 7;
+
+            float buzz = t < 0.55F ? Mth.sin(t * 70.0F) * 0.006F : 0.0F;
+            rightHandX = 0.37F + buzz;
+            rightHandY = Mth.lerp(raise, -0.44F, -0.05F);
+            rightHandZ = -0.63F;
+        }
+
+        float tabX = 0.0F;
+        float tabY = Mth.lerp(raise, -0.56F, -0.04F);
+        float tabZ = Mth.lerp(raise, -0.58F, -0.71F) - tapRecoilZ;
+        float tabRotX = Mth.lerp(raise, 32.0F, -8.0F) + tapRecoilX;
+
+        // 1. Render the rugged white 3D Logic Bomb Tablet with its live full-bright screen frame
+        activeHackerScreenFrame = frame;
+        poseStack.pushPose();
+        poseStack.translate(tabX, tabY, tabZ);
+        poseStack.mulPose(Axis.XP.rotationDegrees(tabRotX));
+        poseStack.scale(0.96F, 0.96F, 0.96F);
+        poseStack.translate(-0.5F, -0.5F, -0.5F);
+        SignalHackerItemRenderer.getInstance().renderByItem(
+                hackerStack,
+                ItemDisplayContext.FIRST_PERSON_RIGHT_HAND,
+                poseStack,
+                buffer,
+                packedLight,
+                OverlayTexture.NO_OVERLAY
+        );
+        poseStack.popPose();
+        activeHackerScreenFrame = -1;
+
+        // 2. Render BOTH real player arms gripping left & right edges (right arm tapping targets & Execute!)
+        Minecraft mc = Minecraft.getInstance();
+        EntityRenderer<? super AbstractClientPlayer> renderer = mc.getEntityRenderDispatcher().getRenderer(player);
+        if (!(renderer instanceof PlayerRenderer playerRenderer)) return;
+
+        float leftHandX = -0.38F;
+        float leftHandY = Mth.lerp(raise, -0.44F, -0.05F);
+        float leftHandZ = tabZ + 0.07F;
+
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, false, leftHandX, leftHandY, leftHandZ);
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, rightHandX, rightHandY, rightHandZ);
+    }
+
+    /**
+     * Renders the 1st-person two-handed Pulse Sensor or Tactical Scanner right in front of the player's face:
+     * Both real player arms raise the hollow 3D tablet frame up smoothly (~0.25s) so you look straight through
+     * the translucent glowing green screen in the center while scanning!
+     */
+    private static void renderFirstPersonScannerTablet(
+            LocalPlayer player,
+            ItemStack stack,
+            PoseStack poseStack,
+            MultiBufferSource buffer,
+            int packedLight,
+            float partialTick,
+            boolean isPulse
+    ) {
+        int total = stack.getUseDuration(player);
+        float usedTicks = Math.max(0.0F, (total - player.getUseItemRemainingTicks()) + partialTick);
+        float raise = smoothStep(usedTicks / 5.5F); // Smooth ~0.27s raise & unfold
+
+        float swayX = Mth.sin((player.tickCount + partialTick) * 0.065F) * 0.005F;
+        float swayY = Mth.cos((player.tickCount + partialTick) * 0.095F) * 0.004F;
+
+        // Subtle heartbeat pulse micro-kick on Pulse Sensor when an enemy heartbeat is detected
+        float beatKick = 0.0F;
+        if (isPulse && PulseClientState.isFresh() && !PulseClientState.getPings().isEmpty()
+                && !PulseClientState.isJammed() && !PulseClientState.isEmpDisabled()) {
+            float beatPhase = (PulseClientState.getAgeMs() % 700L) / 700.0F;
+            if (beatPhase < 0.22F) {
+                beatKick = Mth.sin((beatPhase / 0.22F) * Mth.PI) * 0.010F;
+            }
+        }
+
+        // Positioned right in front of the player's eyes so the translucent green center window frames the crosshair!
+        float tabX = swayX;
+        float tabY = Mth.lerp(raise, -0.58F, -0.02F) + swayY;
+        float tabZ = Mth.lerp(raise, -0.60F, isPulse ? -0.56F : -0.54F) - beatKick;
+        float tabRotX = Mth.lerp(raise, 32.0F, -2.0F);
+        float scale = isPulse ? 1.12F : 1.14F;
+
+        poseStack.pushPose();
+        poseStack.translate(tabX, tabY, tabZ);
+        poseStack.mulPose(Axis.XP.rotationDegrees(tabRotX));
+        poseStack.scale(scale, scale, scale);
+        poseStack.translate(-0.5F, -0.5F, -0.5F);
+        if (isPulse) {
+            pulseOpenOverride = raise;
+            PulseSensorItemRenderer.getInstance().renderByItem(
+                    stack,
+                    ItemDisplayContext.FIRST_PERSON_RIGHT_HAND,
+                    poseStack,
+                    buffer,
+                    packedLight,
+                    OverlayTexture.NO_OVERLAY
+            );
+            pulseOpenOverride = -1.0F;
+        } else {
+            scannerActiveRender = true;
+            TacticalScannerItemRenderer.getInstance().renderByItem(
+                    stack,
+                    ItemDisplayContext.FIRST_PERSON_RIGHT_HAND,
+                    poseStack,
+                    buffer,
+                    packedLight,
+                    OverlayTexture.NO_OVERLAY
+            );
+            scannerActiveRender = false;
+        }
+        poseStack.popPose();
+
+        // Render BOTH real player arms gripping the left & right sides of the 3D scanner tablet!
+        Minecraft mc = Minecraft.getInstance();
+        EntityRenderer<? super AbstractClientPlayer> renderer = mc.getEntityRenderDispatcher().getRenderer(player);
+        if (!(renderer instanceof PlayerRenderer playerRenderer)) return;
+
+        float gripX = isPulse ? 0.42F : 0.47F;
+        float handY = Mth.lerp(raise, -0.46F, -0.10F) + swayY;
+        float handZ = tabZ + 0.07F;
+
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, false, -gripX + swayX, handY, handZ);
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, gripX + swayX, handY, handZ);
+    }
+
     private static void renderFirstPersonPlayerArm(
             PlayerRenderer playerRenderer,
             AbstractClientPlayer player,
@@ -442,25 +781,76 @@ public final class TacticalAnimationClient {
     public static final class GameEvents {
         private GameEvents() {}
 
-        /** First-person 2.5s R6 Thermite unroll animation with BOTH real player hands! */
+        /** First-person two-handed animations with real player skin arms (Thermite unroll + Dokkaebi Logic Bomb)! */
         @SubscribeEvent
         public static void onRenderHand(RenderHandEvent event) {
             Minecraft mc = Minecraft.getInstance();
             LocalPlayer player = mc.player;
             if (player == null || DroneClientController.isLocalPiloting()) return;
-            if (!player.isUsingItem() || !player.getUseItem().is(Breachable.THERMITE_ITEM.get())) return;
 
-            event.setCanceled(true);
-            if (event.getHand() == player.getUsedItemHand()) {
-                lastPartialTick = event.getPartialTick();
-                renderFirstPersonThermiteUnroll(
-                        player,
-                        player.getUseItem(),
-                        event.getPoseStack(),
-                        event.getMultiBufferSource(),
-                        event.getPackedLight(),
-                        event.getPartialTick()
-                );
+            // 1. Thermite 2.5s two-handed unroll
+            if (player.isUsingItem() && player.getUseItem().is(Breachable.THERMITE_ITEM.get())) {
+                event.setCanceled(true);
+                if (event.getHand() == player.getUsedItemHand()) {
+                    lastPartialTick = event.getPartialTick();
+                    renderFirstPersonThermiteUnroll(
+                            player,
+                            player.getUseItem(),
+                            event.getPoseStack(),
+                            event.getMultiBufferSource(),
+                            event.getPackedLight(),
+                            event.getPartialTick()
+                    );
+                }
+                return;
+            }
+
+            // 2. Dokkaebi Signal Hacker two-handed target selection & Logic Bomb execution
+            boolean usingHacker = player.isUsingItem() && player.getUseItem().is(Breachable.SIGNAL_HACKER_ITEM.get());
+            long sinceSent = System.currentTimeMillis() - hackerSentAnimStartMs;
+            boolean postSendHacker = !usingHacker
+                    && sinceSent >= 0L && sinceSent < HACKER_POST_SEND_MS
+                    && (player.getMainHandItem().is(Breachable.SIGNAL_HACKER_ITEM.get())
+                    || player.getOffhandItem().is(Breachable.SIGNAL_HACKER_ITEM.get()));
+
+            if (usingHacker || postSendHacker) {
+                event.setCanceled(true);
+                InteractionHand renderHand = usingHacker
+                        ? player.getUsedItemHand()
+                        : (player.getMainHandItem().is(Breachable.SIGNAL_HACKER_ITEM.get()) ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND);
+                if (event.getHand() == renderHand) {
+                    lastPartialTick = event.getPartialTick();
+                    ItemStack stack = usingHacker ? player.getUseItem() : player.getItemInHand(renderHand);
+                    renderFirstPersonSignalHacker(
+                            player,
+                            stack,
+                            event.getPoseStack(),
+                            event.getMultiBufferSource(),
+                            event.getPackedLight(),
+                            event.getPartialTick(),
+                            postSendHacker
+                    );
+                }
+                return;
+            }
+
+            // 3. Pulse Cardiac Sensor & Tactical Target Scanner (3D green-glass tablet held in front of face with both hands!)
+            if (player.isUsingItem() && (player.getUseItem().is(Breachable.PULSE_SENSOR_ITEM.get())
+                    || player.getUseItem().is(Breachable.TACTICAL_SCANNER_ITEM.get()))) {
+                event.setCanceled(true);
+                if (event.getHand() == player.getUsedItemHand()) {
+                    lastPartialTick = event.getPartialTick();
+                    boolean isPulse = player.getUseItem().is(Breachable.PULSE_SENSOR_ITEM.get());
+                    renderFirstPersonScannerTablet(
+                            player,
+                            player.getUseItem(),
+                            event.getPoseStack(),
+                            event.getMultiBufferSource(),
+                            event.getPackedLight(),
+                            event.getPartialTick(),
+                            isPulse
+                    );
+                }
             }
         }
 
@@ -474,6 +864,16 @@ public final class TacticalAnimationClient {
             MatchSyncPayload st = MatchClientState.getLatest();
             if (st != null && ("ROUND_END".equals(st.phase()) || "MATCH_END".equals(st.phase()))) {
                 event.setCanceled(true);
+            }
+        }
+
+        @SubscribeEvent
+        public static void onUseItemFinish(LivingEntityUseItemEvent.Finish event) {
+            if (!event.getEntity().level().isClientSide()) return;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.player != null && event.getEntity() == mc.player
+                    && event.getItem().is(Breachable.SIGNAL_HACKER_ITEM.get())) {
+                hackerSentAnimStartMs = System.currentTimeMillis();
             }
         }
 
@@ -510,7 +910,10 @@ public final class TacticalAnimationClient {
                 model.rightArmPose = HumanoidModel.ArmPose.CROSSBOW_HOLD;
                 model.leftArmPose = HumanoidModel.ArmPose.CROSSBOW_HOLD;
             } else if (player.isUsingItem() && (player.getUseItem().is(Breachable.DEFUSER_ITEM.get())
-                    || player.getUseItem().is(Breachable.THERMITE_ITEM.get()))) {
+                    || player.getUseItem().is(Breachable.THERMITE_ITEM.get())
+                    || player.getUseItem().is(Breachable.SIGNAL_HACKER_ITEM.get())
+                    || player.getUseItem().is(Breachable.PULSE_SENSOR_ITEM.get())
+                    || player.getUseItem().is(Breachable.TACTICAL_SCANNER_ITEM.get()))) {
                 model.rightArmPose = HumanoidModel.ArmPose.CROSSBOW_HOLD;
                 model.leftArmPose = HumanoidModel.ArmPose.CROSSBOW_HOLD;
             }
@@ -526,7 +929,11 @@ public final class TacticalAnimationClient {
             DronePilotsClientState.clear();
             currentRenderingPlayer = null;
             detonatorAnimStartMs = 0L;
+            hackerSentAnimStartMs = 0L;
             activeThermiteFoldOverride = -1.0F;
+            activeHackerScreenFrame = -1;
+            pulseOpenOverride = -1.0F;
+            scannerActiveRender = false;
         }
     }
 }

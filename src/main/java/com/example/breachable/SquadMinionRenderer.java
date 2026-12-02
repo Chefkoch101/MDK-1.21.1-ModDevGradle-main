@@ -53,10 +53,13 @@ public class SquadMinionRenderer extends HumanoidMobRenderer<SquadMinionEntity, 
         this.model.crouching = entity.isShiftKeyDown();
         if (entity.isAiming() && !entity.getMainHandItem().isEmpty()) {
             this.model.rightArmPose = HumanoidModel.ArmPose.BOW_AND_ARROW;
+            this.model.leftArmPose = HumanoidModel.ArmPose.EMPTY;
         } else if (!entity.getMainHandItem().isEmpty()) {
             this.model.rightArmPose = HumanoidModel.ArmPose.ITEM;
+            this.model.leftArmPose = HumanoidModel.ArmPose.EMPTY;
         } else {
             this.model.rightArmPose = HumanoidModel.ArmPose.EMPTY;
+            this.model.leftArmPose = HumanoidModel.ArmPose.EMPTY;
         }
 
         super.render(entity, entityYaw, partialTick, poseStack, buffer, packedLight);
@@ -84,6 +87,10 @@ public class SquadMinionRenderer extends HumanoidMobRenderer<SquadMinionEntity, 
             }
             return DefaultPlayerSkin.get(new UUID(leader.getMostSignificantBits(), leader.getLeastSignificantBits() + entity.getSlotIndex()));
         }
-        return DefaultPlayerSkin.get(Util.NIL_UUID);
+        UUID skinSeed = entity.getSyncedSkinSeed();
+        if (skinSeed != null) {
+            return DefaultPlayerSkin.get(skinSeed);
+        }
+        return DefaultPlayerSkin.get(entity.getUUID());
     }
 }

@@ -77,6 +77,10 @@ public class SquadMinionEntity extends PathfinderMob {
             SynchedEntityData.defineId(SquadMinionEntity.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Integer> DATA_SLOT_INDEX =
             SynchedEntityData.defineId(SquadMinionEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Optional<UUID>> DATA_SKIN_SEED =
+            SynchedEntityData.defineId(SquadMinionEntity.class, EntityDataSerializers.OPTIONAL_UUID);
+    private static final EntityDataAccessor<Boolean> DATA_MATCH_BOT =
+            SynchedEntityData.defineId(SquadMinionEntity.class, EntityDataSerializers.BOOLEAN);
 
     private static final DustParticleOptions TRACER_PARTICLE =
             new DustParticleOptions(new Vector3f(1.0f, 0.86f, 0.42f), 0.45f);
@@ -134,7 +138,12 @@ public class SquadMinionEntity extends PathfinderMob {
 
     @Nullable private UUID leaderUuid = null;
     private String scoreboardTeamName = "";
+    private String botCallsign = "Bot";
     private Vec3 orderTargetPos = Vec3.ZERO;
+    private boolean carriesDefuser = false;
+    private int botPlantTicks = 0;
+    private int botDefuseTicks = 0;
+    private int objectiveRefreshTicks = 0;
 
     @Nullable private WeaponProfile primaryWeapon = null;
     @Nullable private WeaponProfile sidearmWeapon = null;
@@ -210,6 +219,8 @@ public class SquadMinionEntity extends PathfinderMob {
         builder.define(DATA_AIMING, false);
         builder.define(DATA_RELOADING, false);
         builder.define(DATA_SLOT_INDEX, 0);
+        builder.define(DATA_SKIN_SEED, Optional.empty());
+        builder.define(DATA_MATCH_BOT, false);
     }
 
     public void configureForLeader(ServerPlayer leader, int slotIdx, String matchSide, String sbTeam) {
@@ -239,6 +250,41 @@ public class SquadMinionEntity extends PathfinderMob {
     public boolean isAiming() { return this.entityData.get(DATA_AIMING); }
     public boolean isReloading() { return this.entityData.get(DATA_RELOADING); }
     public int getSlotIndex() { return this.entityData.get(DATA_SLOT_INDEX); }
+    @Nullable public UUID getSyncedSkinSeed() { return this.entityData.get(DATA_SKIN_SEED).orElse(null); }
+    public boolean isMatchBot() { return this.entityData.get(DATA_MATCH_BOT); }
+    public String getBotCallsign() { return botCallsign; }
+    public boolean carriesDefuser() { return carriesDefuser; }
+    public void setCarriesDefuser(boolean value) { this.carriesDefuser = value; }
+
+    /** Configures this entity as an autonomous Match Bot (works solo or alongside human teammates). */
+    public void configureForMatch(
+            String matchSide,
+            String sbTeam,
+            int slotIdx,
+            String callsign,
+            UUID skinSeed,
+            Vec3 initialObjective
+    ) {
+        this.leaderUuid = null;
+        this.scoreboardTeamName = sbTeam != null ? sbTeam : "";
+        this.botCallsign = callsign != null && !callsign.isEmpty() ? callsign : ("Bot-" + (slotIdx + 1));
+        this.orderTargetPos = initialObjective != null ? initialObjective : this.position();
+        this.entityData.set(DATA_LEADER_UUID, Optional.empty());
+        this.entityData.set(DATA_SKIN_SEED, Optional.of(skinSeed));
+        this.entityData.set(DATA_MATCH_BOT, true);
+        this.entityData.set(DATA_MATCH_SIDE, matchSide != null ? matchSide : "");
+        this.entityData.set(DATA_SLOT_INDEX, slotIdx);
+        this.entityData.set(DATA_ORDER, "ATK".equals(matchSide) ? "ASSAULT" : "HOLD");
+        this.headScanPhase = slotIdx * 29;
+        this.strafeDir = (slotIdx % 2 == 0) ? 1 : -1;
+
+        double cfgHp = BreachConfig.SQUAD_BOT_HP.get();
+        var maxHpAttr = this.getAttribute(Attributes.MAX_HEALTH);
+        if (maxHpAttr != null) {
+            maxHpAttr.setBaseValue(cfgHp);
+            this.setHealth((float) cfgHp);
+        }
+    }
 
     public void setOrder(String order, Vec3 targetPos) {
         this.entityData.set(DATA_ORDER, order);
@@ -490,6 +536,9 @@ public class SquadMinionEntity extends PathfinderMob {
 
     @Override
     protected void customServerAiStep() {
+        if (this.isPassenger()) {
+            this.stopRiding();
+        }
         super.customServerAiStep();
         if (!(this.level() instanceof ServerLevel level)) return;
 
@@ -615,6 +664,123 @@ public class SquadMinionEntity extends PathfinderMob {
         }
 
         this.entityData.set(DATA_AIMING, false);
+        if (isMatchBot()) {
+            executeMatchBotObjective(level);
+            return;
+        }
+        executeLeaderOrder(level);
+    }
+
+    /** Autonomous Bomb/Elimination AI for Match Bots: DEF defends sites & disarms; ATK pushes sites & plants. */
+    private void executeMatchBotObjective(ServerLevel level) {
+        String side = getMatchSide();
+        MatchManager.Phase phase = MatchManager.getPhase();
+
+        if (objectiveRefreshTicks > 0) objectiveRefreshTicks--;
+
+        // 1. PLANTED PHASE: DEF rushes defuser to disarm; ATK guards the planted defuser
+        BlockPos plantedPos = MatchManager.getPlantedDefuserPos();
+        if (phase == MatchManager.Phase.PLANTED && plantedPos != null) {
+            Vec3 defuserVec = Vec3.atCenterOf(plantedPos);
+            double dist = this.position().distanceTo(defuserVec);
+
+            if ("DEF".equals(side)) {
+                if (dist <= 2.75 && this.currentTarget == null) {
+                    this.getNavigation().stop();
+                    this.setSprinting(false);
+                    applyCrouchPose(true);
+                    lookSmoothlyAt(defuserVec);
+                    botDefuseTicks++;
+                    if (MatchManager.advanceBotDefuse(level, this, botDefuseTicks)) {
+                        botDefuseTicks = 0;
+                    }
+                    return;
+                }
+                botDefuseTicks = 0;
+                moveLikePlayer(defuserVec, dist > 4.5, false);
+                return;
+            } else {
+                // ATK bot holds a defensive perimeter ~3.5-5 blocks around the planted defuser
+                botPlantTicks = 0;
+                if (dist > 6.0) {
+                    moveLikePlayer(defuserVec, dist > 10.0 && !hasSilentStep, hasSilentStep);
+                } else {
+                    this.getNavigation().stop();
+                    this.setSprinting(false);
+                    applyCrouchPose(true);
+                    doOrganicHeadScan();
+                }
+                return;
+            }
+        }
+        botDefuseTicks = 0;
+
+        // 2. ACTION PHASE (ATK): push chosen bomb site / enemy, and plant defuser if carrying it inside a site
+        if ("ATK".equals(side) && phase == MatchManager.Phase.ACTION) {
+            if (objectiveRefreshTicks == 0 || orderTargetPos.lengthSqr() < 1.0) {
+                Vec3 obj = MatchManager.pickBotObjectiveFor(level, "ATK", getSlotIndex());
+                if (obj != null) orderTargetPos = obj;
+                objectiveRefreshTicks = 100;
+            }
+
+            if (carriesDefuser && this.currentTarget == null && MatchManager.isInsideAnyPlantSite(level, this.position())) {
+                this.getNavigation().stop();
+                this.setSprinting(false);
+                applyCrouchPose(true);
+                botPlantTicks++;
+                if (botPlantTicks % 8 == 0) {
+                    level.playSound(null, this.blockPosition(), SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.BLOCKS, 0.7f, 1.3f);
+                }
+                int needed = Math.max(20, BreachConfig.MATCH_PLANT_TICKS.get());
+                if (botPlantTicks >= needed) {
+                    if (MatchManager.completeBotPlant(level, this)) {
+                        this.carriesDefuser = false;
+                    }
+                    botPlantTicks = 0;
+                }
+                return;
+            }
+            botPlantTicks = 0;
+
+            double distToObj = this.position().distanceTo(orderTargetPos);
+            if (distToObj > 2.8) {
+                moveLikePlayer(orderTargetPos, distToObj > 6.5 && !hasSilentStep, hasSilentStep);
+            } else {
+                // Reached site without defuser -> hunt nearest enemy or patrol next site
+                Vec3 hunt = MatchManager.findNearestEnemyPosition(level, this, "ATK");
+                if (hunt != null) {
+                    orderTargetPos = hunt;
+                    objectiveRefreshTicks = 40;
+                    moveLikePlayer(hunt, !hasSilentStep, hasSilentStep);
+                } else {
+                    this.getNavigation().stop();
+                    this.setSprinting(false);
+                    applyCrouchPose(false);
+                    doOrganicHeadScan();
+                }
+            }
+            return;
+        }
+
+        // 3. PREP / ACTION PHASE (DEF): anchor around bomb sites with subtle patrol shifts
+        if ("DEF".equals(side)) {
+            if (objectiveRefreshTicks == 0 || orderTargetPos.lengthSqr() < 1.0) {
+                Vec3 obj = MatchManager.pickBotObjectiveFor(level, "DEF", getSlotIndex());
+                if (obj != null) orderTargetPos = obj;
+                objectiveRefreshTicks = 140;
+            }
+            double distToAnchor = this.position().distanceTo(orderTargetPos);
+            if (distToAnchor > 3.2) {
+                moveLikePlayer(orderTargetPos, distToAnchor > 8.0 && !hasSilentStep, hasSilentStep);
+            } else {
+                this.getNavigation().stop();
+                this.setSprinting(false);
+                applyCrouchPose(phase != MatchManager.Phase.PREP);
+                doOrganicHeadScan();
+            }
+            return;
+        }
+
         executeLeaderOrder(level);
     }
 
@@ -942,8 +1108,10 @@ public class SquadMinionEntity extends PathfinderMob {
 
         if (isReinforced && thermiteCount > 0 && gadgetCooldownTicks == 0) {
             ServerPlayer leader = getLeaderPlayer(level);
-            if (leader != null && ThermiteManager.tryPlaceThermite(
-                    level, leader, obsPos, hit.getDirection(), new ItemStack(Breachable.THERMITE_ITEM.get()))) {
+            boolean placedTherm = (leader != null)
+                    ? ThermiteManager.tryPlaceThermite(level, leader, obsPos, hit.getDirection(), new ItemStack(Breachable.THERMITE_ITEM.get()))
+                    : ThermiteManager.tryPlaceThermiteAsEntity(level, this, obsPos, hit.getDirection(), new ItemStack(Breachable.THERMITE_ITEM.get()));
+            if (placedTherm) {
                 thermiteCount--;
                 triggerBreachBackoff(Vec3.atCenterOf(obsPos));
                 stuckTicks = 0;
@@ -1202,6 +1370,11 @@ public class SquadMinionEntity extends PathfinderMob {
         tag.putString("Order", getOrderMode());
         tag.putString("SbTeam", scoreboardTeamName);
         tag.putInt("SlotIdx", getSlotIndex());
+        tag.putBoolean("MatchBot", isMatchBot());
+        tag.putString("Callsign", botCallsign);
+        tag.putBoolean("CarriesDefuser", carriesDefuser);
+        UUID seed = getSyncedSkinSeed();
+        if (seed != null) tag.putUUID("SkinSeed", seed);
     }
 
     @Override
@@ -1217,6 +1390,20 @@ public class SquadMinionEntity extends PathfinderMob {
         this.entityData.set(DATA_ORDER, ord.isEmpty() ? "FOLLOW" : ord);
         this.scoreboardTeamName = tag.getString("SbTeam");
         this.entityData.set(DATA_SLOT_INDEX, tag.getInt("SlotIdx"));
+        this.entityData.set(DATA_MATCH_BOT, tag.getBoolean("MatchBot"));
+        if (tag.contains("Callsign")) this.botCallsign = tag.getString("Callsign");
+        this.carriesDefuser = tag.getBoolean("CarriesDefuser");
+        if (tag.hasUUID("SkinSeed")) this.entityData.set(DATA_SKIN_SEED, Optional.of(tag.getUUID("SkinSeed")));
+    }
+
+    @Override
+    public boolean startRiding(Entity vehicle, boolean force) {
+        return false;
+    }
+
+    @Override
+    protected boolean canRide(Entity vehicle) {
+        return false;
     }
 
     @Override

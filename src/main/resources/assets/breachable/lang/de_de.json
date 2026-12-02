@@ -350,5 +350,8 @@
   "bar.breachable.placing_thermite": "§6[THERMITE ANBRINGEN]",
   "msg.breachable.thermite_placed": "§6Exothermic Charge angebracht — mit Fernzünder auslösen!",
   "msg.breachable.thermite_cancelled": "§cAnbringen der Exothermic Charge abgebrochen!",
-  "msg.breachable.thermite_zapped": "§b[SCHOCK] Exothermic Charge durch Strom zerstört!"
+  "msg.breachable.thermite_zapped": "§b[SCHOCK] Exothermic Charge durch Strom zerstört!",
+  "gui.breachable.bots.atk_count": "§6ATK Bots: §f%s",
+  "gui.breachable.bots.def_count": "§bDEF Bots: §f%s",
+  "cmd.breachable.bots_set": "§a[Breachable] §fMatch-Bots gesetzt: §6%s ATK §7| §b%s DEF §7(mit zufälligen Team-Kits)."
 }

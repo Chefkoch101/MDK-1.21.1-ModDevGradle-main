@@ -212,7 +212,6 @@ public final class SuperbWarfareCompat {
     /** Tick fallback for Superb Warfare Realistic Mag Discard when ReloadEvent isn't fired or has a different signature. */
     public static void onServerTick(ServerTickEvent.Post event) {
         if (!BreachConfig.ENABLE_SUPERB_WARFARE_COMPAT.get()) return;
-        if (!BreachConfig.ENABLE_REALISTIC_MAG_DISCARD.get()) return;
         if (!isLoaded()) return;
 
         long now = event.getServer().getTickCount();
@@ -220,6 +219,8 @@ public final class SuperbWarfareCompat {
 
         for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
             if (!player.isAlive() || player.isSpectator()) continue;
+
+            if (!BreachConfig.ENABLE_REALISTIC_MAG_DISCARD.get()) continue;
             if (BreachConfig.REALISTIC_RELOAD_IGNORE_CREATIVE.get() && player.getAbilities().instabuild) continue;
 
             ItemStack stack = player.getMainHandItem();
@@ -243,11 +244,9 @@ public final class SuperbWarfareCompat {
 
     private static void onSbwReloadEvent(Event event) {
         if (!BreachConfig.ENABLE_SUPERB_WARFARE_COMPAT.get()) return;
-        if (!BreachConfig.ENABLE_REALISTIC_MAG_DISCARD.get()) return;
 
         Entity shooter = extractEventEntity(event);
         if (!(shooter instanceof ServerPlayer player) || player.level().isClientSide()) return;
-        if (BreachConfig.REALISTIC_RELOAD_IGNORE_CREATIVE.get() && player.getAbilities().instabuild) return;
 
         ItemStack stack = extractEventStack(event);
         if (stack == null || stack.isEmpty()) stack = player.getMainHandItem();
@@ -256,6 +255,9 @@ public final class SuperbWarfareCompat {
         Object gunData = extractEventGunData(event);
         if (gunData == null) gunData = getGunData(stack);
         if (gunData == null) return;
+
+        if (!BreachConfig.ENABLE_REALISTIC_MAG_DISCARD.get()) return;
+        if (BreachConfig.REALISTIC_RELOAD_IGNORE_CREATIVE.get() && player.getAbilities().instabuild) return;
 
         long now = player.serverLevel().getServer().getTickCount();
         LAST_RELOADING.put(player.getUUID(), true);

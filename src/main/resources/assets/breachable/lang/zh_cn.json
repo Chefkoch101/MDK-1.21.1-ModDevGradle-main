@@ -350,5 +350,8 @@
   "bar.breachable.placing_thermite": "§6[正在部署铝热炸药]",
   "msg.breachable.thermite_placed": "§6铝热炸药已部署 — 使用遥控引爆器起爆！",
   "msg.breachable.thermite_cancelled": "§c铝热炸药部署已取消！",
-  "msg.breachable.thermite_zapped": "§b[电击] 铝热炸药被电流摧毁！"
+  "msg.breachable.thermite_zapped": "§b[电击] 铝热炸药被电流摧毁！",
+  "gui.breachable.bots.atk_count": "§6进攻机器人: §f%s",
+  "gui.breachable.bots.def_count": "§b防守机器人: §f%s",
+  "cmd.breachable.bots_set": "§a[Breachable] §f已设置对战机器人：§6%s 进攻 §7| §b%s 防守 §7（随机队伍装备）。"
 }

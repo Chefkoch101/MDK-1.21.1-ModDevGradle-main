@@ -350,5 +350,8 @@
   "bar.breachable.placing_thermite": "§6[COLOCANDO THERMITE]",
   "msg.breachable.thermite_placed": "§6¡Carga exotérmica colocada — actívala con el detonador remoto!",
   "msg.breachable.thermite_cancelled": "§c¡Colocación de carga exotérmica cancelada!",
-  "msg.breachable.thermite_zapped": "§b[DESCARGA] ¡Carga exotérmica destruida por electricidad!"
+  "msg.breachable.thermite_zapped": "§b[DESCARGA] ¡Carga exotérmica destruida por electricidad!",
+  "gui.breachable.bots.atk_count": "§6Bots ATK: §f%s",
+  "gui.breachable.bots.def_count": "§bBots DEF: §f%s",
+  "cmd.breachable.bots_set": "§a[Breachable] §fBots de partida configurados: §6%s ATK §7| §b%s DEF §7(kits aleatorios)."
 }
