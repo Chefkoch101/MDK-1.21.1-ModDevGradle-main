@@ -15,6 +15,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
@@ -28,10 +29,14 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 public final class ReinforcementManager {
     private static final int SLAT_HEIGHT_BITS = 4;
     private static final List<ActiveDeployment> ACTIVE_DEPLOYMENTS = new ArrayList<>();
+    private record ClientArmorCacheEntry(boolean armored, long expiresMs) {}
+    private static final Map<Long, ClientArmorCacheEntry> CLIENT_ARMOR_CACHE = new ConcurrentHashMap<>();
 
     private record WallPanel(
             Direction frontFace,
@@ -266,14 +271,70 @@ public final class ReinforcementManager {
         event.setCancellationResult(InteractionResult.SUCCESS);
     }
 
+    /**
+     * Shared 1:1 preview calculation for Client PlacementPreviewRenderer.
+     * Uses the exact same panel scan & exposed-wall-face rule as Server Reinforcement deployment.
+     */
+    public static List<BlockPos> computePreviewBlocks(Level level, BlockPos clickedPos, Direction frontFace) {
+        if (!frontFace.getAxis().isHorizontal()) return List.of();
+        Predicate<BlockPos> canPlace = (level instanceof ServerLevel sl)
+                ? pos -> canReinforceBlock(sl, pos, frontFace)
+                : pos -> canReinforceBlockClient(level, pos, frontFace);
+        WallPanel panel = scanWallPanelCore(clickedPos, frontFace, canPlace);
+        if (panel == null) return List.of();
+        return new ArrayList<>(panel.blocks);
+    }
+
+    /**
+     * Client-safe armored block check: detects iron blocks and chiseled Reinforcements/Mira/Shields
+     * (whose C&B BlockEntity NBT contains minecraft:netherite_block) without touching server SavedData.
+     */
+    public static boolean isClientArmoredBlock(Level level, BlockPos pos, BlockState state) {
+        if (state.is(Blocks.IRON_BLOCK) || state.is(Blocks.OBSIDIAN)
+                || state.is(Blocks.REINFORCED_DEEPSLATE) || state.is(Blocks.NETHERITE_BLOCK)) {
+            return true;
+        }
+        if (!BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace().equals("chiselsandbits")) {
+            return false;
+        }
+        long key = pos.asLong();
+        long now = System.currentTimeMillis();
+        ClientArmorCacheEntry cached = CLIENT_ARMOR_CACHE.get(key);
+        if (cached != null && now < cached.expiresMs()) {
+            return cached.armored();
+        }
+        if (CLIENT_ARMOR_CACHE.size() > 512) {
+            CLIENT_ARMOR_CACHE.clear();
+        }
+        boolean armored = false;
+        try {
+            BlockEntity be = level.getBlockEntity(pos);
+            if (be != null) {
+                String nbt = be.saveWithoutMetadata(level.registryAccess()).toString();
+                armored = nbt.contains("minecraft:netherite_block");
+            }
+        } catch (Throwable ignored) {}
+        CLIENT_ARMOR_CACHE.put(key, new ClientArmorCacheEntry(armored, now + 250L));
+        return armored;
+    }
+
     @Nullable
     private static WallPanel scanWallPanel(ServerLevel level, BlockPos clickedPos, Direction frontFace) {
-        if (!canReinforceBlock(level, clickedPos)) return null;
+        return scanWallPanelCore(clickedPos, frontFace, pos -> canReinforceBlock(level, pos, frontFace));
+    }
+
+    @Nullable
+    private static WallPanel scanWallPanelCore(
+            BlockPos clickedPos,
+            Direction frontFace,
+            Predicate<BlockPos> canReinforce
+    ) {
+        if (!canReinforce.test(clickedPos)) return null;
 
         int maxH = BreachConfig.REINFORCEMENT_HEIGHT.get();
         BlockPos base = clickedPos;
         int stepsDown = 0;
-        while (stepsDown < maxH - 1 && canReinforceBlock(level, base.below())) {
+        while (stepsDown < maxH - 1 && canReinforce.test(base.below())) {
             base = base.below();
             stepsDown++;
         }
@@ -281,18 +342,25 @@ public final class ReinforcementManager {
         Direction rightDir = frontFace.getClockWise();
         int targetW = BreachConfig.REINFORCEMENT_WIDTH.get();
 
-        Set<BlockPos> panelBlocks = collectColumns(level, base, rightDir, 1, targetW, maxH);
+        // Try expanding in rightDir first; if that yields fewer than targetW columns, also try the opposite side!
+        Set<BlockPos> panelBlocks = collectColumns(base, rightDir, 1, targetW, maxH, canReinforce);
         int originH = getHorizontalCoord(base, frontFace, rightDir);
 
-        if (panelBlocks.isEmpty()) {
-            panelBlocks = collectColumns(level, base, rightDir, -1, targetW, maxH);
-            if (panelBlocks.isEmpty()) return null;
-            int minH = originH;
-            for (BlockPos p : panelBlocks) {
-                minH = Math.min(minH, getHorizontalCoord(p, frontFace, rightDir));
+        int colsFwd = countUniqueColumns(panelBlocks, frontFace, rightDir);
+        if (colsFwd < targetW) {
+            Set<BlockPos> altBlocks = collectColumns(base, rightDir, -1, targetW, maxH, canReinforce);
+            int colsAlt = countUniqueColumns(altBlocks, frontFace, rightDir);
+            if (colsAlt > colsFwd) {
+                panelBlocks = altBlocks;
+                int minH = originH;
+                for (BlockPos p : panelBlocks) {
+                    minH = Math.min(minH, getHorizontalCoord(p, frontFace, rightDir));
+                }
+                originH = minH;
             }
-            originH = minH;
         }
+
+        if (panelBlocks.isEmpty()) return null;
 
         int minY = Integer.MAX_VALUE;
         int maxY = Integer.MIN_VALUE;
@@ -306,32 +374,71 @@ public final class ReinforcementManager {
         return new WallPanel(frontFace, rightDir, originH, minY, maxY, uniqueCols.size(), panelBlocks);
     }
 
+    private static int countUniqueColumns(Set<BlockPos> blocks, Direction frontFace, Direction rightDir) {
+        Set<Integer> cols = new HashSet<>();
+        for (BlockPos p : blocks) {
+            cols.add(getHorizontalCoord(p, frontFace, rightDir));
+        }
+        return cols.size();
+    }
+
     private static Set<BlockPos> collectColumns(
-            ServerLevel level,
             BlockPos base,
             Direction rightDir,
             int stepSign,
             int targetW,
-            int targetH
+            int targetH,
+            Predicate<BlockPos> canReinforce
     ) {
         Set<BlockPos> result = new HashSet<>();
         for (int w = 0; w < targetW; w++) {
             BlockPos colBase = base.relative(rightDir, w * stepSign);
-            if (!canReinforceBlock(level, colBase)) {
+            if (!canReinforce.test(colBase)) {
                 return w == 0 ? Set.of() : result;
             }
             for (int h = 0; h < targetH; h++) {
                 BlockPos p = colBase.above(h);
-                if (!canReinforceBlock(level, p)) break;
+                if (!canReinforce.test(p)) break;
                 result.add(p.immutable());
             }
         }
         return result;
     }
 
-    private static boolean canReinforceBlock(ServerLevel level, BlockPos pos) {
+    /** Ensures we only reinforce actual vertical wall faces, never burying the bottom row into a solid floor slab! */
+    private static boolean isExposedWallFace(Level level, BlockPos pos, Direction frontFace) {
+        BlockPos frontPos = pos.relative(frontFace);
+        BlockState frontState = level.getBlockState(frontPos);
+        if (frontState.isAir()) return true;
+        return !frontState.isCollisionShapeFullBlock(level, frontPos);
+    }
+
+    public static boolean canReinforceBlockClient(Level level, BlockPos pos, Direction frontFace) {
         BlockState state = level.getBlockState(pos);
         if (state.isAir()) return false;
+        if (!isExposedWallFace(level, pos, frontFace)) return false;
+        float destroySpeed = state.getDestroySpeed(level, pos);
+        if (destroySpeed < 0f) return false;
+        if (isClientArmoredBlock(level, pos, state)) return false;
+
+        float maxHardness = BreachConfig.REINFORCEMENT_MAX_SOURCE_HARDNESS.get().floatValue();
+        BreachConfig.BlockSpec spec = BreachConfig.getBlockSpec(state);
+        if (spec != null) {
+            return spec.hardness() <= maxHardness;
+        }
+        if (BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace().equals("chiselsandbits")) {
+            return true;
+        }
+        if (BreachConfig.REINFORCEMENT_ALLOW_UNCONFIGURED.get()) {
+            return state.isCollisionShapeFullBlock(level, pos) && destroySpeed <= 10.0f;
+        }
+        return false;
+    }
+
+    private static boolean canReinforceBlock(ServerLevel level, BlockPos pos, Direction frontFace) {
+        BlockState state = level.getBlockState(pos);
+        if (state.isAir()) return false;
+        if (!isExposedWallFace(level, pos, frontFace)) return false;
         float destroySpeed = state.getDestroySpeed(level, pos);
         if (destroySpeed < 0f) return false;
         if (BarricadeData.get(level).isBarricade(pos)) return false;

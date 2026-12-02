@@ -96,6 +96,7 @@ public class ResetData extends SavedData {
         BanditData.get(level).clearAll();
         MuteData.get(level).clearAll();
         BreachChargeData.get(level).clearAll();
+        ThermiteData.get(level).clearAll();
         ShieldData.get(level).clearAll();
         RazorWireData.get(level).clearAll();
         EntryTrapData.get(level).clearAll();

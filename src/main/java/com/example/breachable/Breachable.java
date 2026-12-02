@@ -372,6 +372,9 @@ public class Breachable {
         NeoForge.EVENT_BUS.addListener(BarricadeManager::onRightClickBlock);
 
         NeoForge.EVENT_BUS.addListener(ThermiteManager::onServerTick);
+        NeoForge.EVENT_BUS.addListener(ThermiteManager::onRightClickBlock);
+        NeoForge.EVENT_BUS.addListener(ThermiteManager::onLeftClickBlock);
+        NeoForge.EVENT_BUS.addListener(ThermiteManager::onPlayerLogout);
 
         NeoForge.EVENT_BUS.addListener(ReinforcementManager::onServerTick);
         NeoForge.EVENT_BUS.addListener(ReinforcementManager::onRightClickBlock);
@@ -413,6 +416,7 @@ public class Breachable {
         NeoForge.EVENT_BUS.addListener(DroneManager::onServerTick);
         NeoForge.EVENT_BUS.addListener(DroneManager::onPlayerDamaged);
         NeoForge.EVENT_BUS.addListener(DroneManager::onPlayerLogout);
+        NeoForge.EVENT_BUS.addListener(DroneManager::onPlayerLogin);
 
         NeoForge.EVENT_BUS.addListener(SignalHackerManager::onServerTick);
         NeoForge.EVENT_BUS.addListener(SignalHackerManager::onPlayerDeath);

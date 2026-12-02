@@ -346,5 +346,9 @@
   "gui.breachable.admin.site_delete_hint": "§cНажмите, чтобы удалить эту точку",
   "cmd.breachable.site_not_found": "§c[Breachable] Точка закладки '%s' не найдена.",
   "cmd.breachable.site_list_empty": "§7[Breachable] В активной арене нет точек закладки.",
-  "cmd.breachable.site_list_header": "§b[Breachable] §fТочки в §e%s§f: %s"
+  "cmd.breachable.site_list_header": "§b[Breachable] §fТочки в §e%s§f: %s",
+  "bar.breachable.placing_thermite": "§6[УСТАНОВКА ТЕРМИТА]",
+  "msg.breachable.thermite_placed": "§6Термитный заряд установлен — активируйте детонатором!",
+  "msg.breachable.thermite_cancelled": "§cУстановка термитного заряда отменена!",
+  "msg.breachable.thermite_zapped": "§b[РАЗРЯД] Термитный заряд уничтожен током!"
 }

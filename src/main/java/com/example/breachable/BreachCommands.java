@@ -299,6 +299,7 @@ public final class BreachCommands {
                             int bandits = BanditData.get(level).getCount();
                             int mutes = MuteData.get(level).getCount();
                             int charges = BreachChargeData.get(level).getCount();
+                            int thermites = ThermiteData.get(level).getCount();
                             int shields = ShieldData.get(level).getCount();
                             int wires = RazorWireData.get(level).getCount();
                             int traps = EntryTrapData.get(level).getCount();
@@ -314,6 +315,7 @@ public final class BreachCommands {
                                                     + " §7| §fBandit: §e" + bandits
                                                     + " §7| §fMute: §e" + mutes
                                                     + " §7| §fCharges: §e" + charges
+                                                    + " §7| §fThermite: §e" + thermites
                                                     + " §7| §fShields: §e" + shields
                                                     + " §7| §fWire: §e" + wires
                                                     + " §7| §fTraps: §e" + traps

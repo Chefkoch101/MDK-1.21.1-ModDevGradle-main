@@ -346,5 +346,9 @@
   "gui.breachable.admin.site_delete_hint": "§cClick to delete this site",
   "cmd.breachable.site_not_found": "§c[Breachable] Bomb Site '%s' not found.",
   "cmd.breachable.site_list_empty": "§7[Breachable] No Bomb Sites set in the active arena.",
-  "cmd.breachable.site_list_header": "§b[Breachable] §fSites in §e%s§f: %s"
+  "cmd.breachable.site_list_header": "§b[Breachable] §fSites in §e%s§f: %s",
+  "bar.breachable.placing_thermite": "§6[PLACING THERMITE]",
+  "msg.breachable.thermite_placed": "§6Exothermic Charge placed — trigger with Remote Detonator!",
+  "msg.breachable.thermite_cancelled": "§cExothermic Charge placement cancelled!",
+  "msg.breachable.thermite_zapped": "§b[SHOCK] Exothermic Charge destroyed by electricity!"
 }

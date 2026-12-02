@@ -346,5 +346,9 @@
   "gui.breachable.admin.site_delete_hint": "§c点击删除此炸弹点",
   "cmd.breachable.site_not_found": "§c[Breachable] 未找到炸弹点 '%s'。",
   "cmd.breachable.site_list_empty": "§7[Breachable] 当前竞技场未设置任何炸弹点。",
-  "cmd.breachable.site_list_header": "§b[Breachable] §e%s §f中的炸弹点: %s"
+  "cmd.breachable.site_list_header": "§b[Breachable] §e%s §f中的炸弹点: %s",
+  "bar.breachable.placing_thermite": "§6[正在部署铝热炸药]",
+  "msg.breachable.thermite_placed": "§6铝热炸药已部署 — 使用遥控引爆器起爆！",
+  "msg.breachable.thermite_cancelled": "§c铝热炸药部署已取消！",
+  "msg.breachable.thermite_zapped": "§b[电击] 铝热炸药被电流摧毁！"
 }

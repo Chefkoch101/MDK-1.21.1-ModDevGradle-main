@@ -1,6 +1,7 @@
 package com.example.breachable;
 
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
@@ -82,7 +83,6 @@ public final class DroneManager {
 
     @Nullable
     public static HoloDecoyEntity deployHoloDecoy(ServerLevel level, ServerPlayer player) {
-        // Dissolve any existing decoy belonging to the same player first
         for (Entity e : level.getAllEntities()) {
             if (e instanceof HoloDecoyEntity old && old.isAlive() && player.getUUID().equals(old.getOwnerUuid())) {
                 old.dissolveSafely(level);
@@ -92,7 +92,6 @@ public final class DroneManager {
         HoloDecoyEntity decoy = Breachable.HOLO_DECOY_ENTITY.get().create(level);
         if (decoy == null) return null;
 
-        // Spawn 0.9 blocks ahead when clear; fall back to player feet against walls
         Vec3 horizLook = Vec3.directionFromRotation(0.0f, player.getYRot()).normalize();
         Vec3 candidate = player.position().add(horizLook.scale(0.9));
         net.minecraft.core.BlockPos feetPos = net.minecraft.core.BlockPos.containing(candidate);
@@ -145,6 +144,7 @@ public final class DroneManager {
         drone.setCameraActive(true);
         player.playNotifySound(SoundEvents.TRIPWIRE_CLICK_ON, SoundSource.PLAYERS, 0.45f, 1.65f);
         syncSessionToPlayer(level, player, drone);
+        broadcastActivePilots(level.getServer());
     }
 
     public static void stopPiloting(ServerLevel level, ServerPlayer player, @Nullable Component reasonMessage) {
@@ -162,6 +162,7 @@ public final class DroneManager {
         if (reasonMessage != null) {
             player.displayClientMessage(reasonMessage, true);
         }
+        broadcastActivePilots(level.getServer());
     }
 
     public static void handleControlInput(ServerPlayer player, DroneControlPayload payload) {
@@ -205,6 +206,8 @@ public final class DroneManager {
                 affected.add(entry.getKey());
             }
         }
+        if (affected.isEmpty()) return;
+
         for (UUID uuid : affected) {
             ServerPlayer player = level.getServer().getPlayerList().getPlayer(uuid);
             ACTIVE_PILOTS.remove(uuid);
@@ -216,6 +219,7 @@ public final class DroneManager {
                 }
             }
         }
+        broadcastActivePilots(level.getServer());
     }
 
     public static void onServerTick(ServerTickEvent.Post event) {
@@ -223,12 +227,14 @@ public final class DroneManager {
         long gameTime = event.getServer().getTickCount();
         if (gameTime % 4 != 0) return;
 
+        boolean changed = false;
         Iterator<Map.Entry<UUID, Integer>> it = ACTIVE_PILOTS.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<UUID, Integer> entry = it.next();
             ServerPlayer player = event.getServer().getPlayerList().getPlayer(entry.getKey());
             if (player == null || !player.isAlive() || player.isSpectator()) {
                 it.remove();
+                changed = true;
                 if (player != null) {
                     PacketDistributor.sendToPlayer(player, new DroneSessionPayload(false, -1, false, 1.0f, 1.0f, 0, 0));
                 }
@@ -239,12 +245,17 @@ public final class DroneManager {
             Entity e = level.getEntity(entry.getValue());
             if (!(e instanceof ReconDroneEntity drone) || !drone.isAlive()) {
                 it.remove();
+                changed = true;
                 PacketDistributor.sendToPlayer(player, new DroneSessionPayload(false, -1, false, 1.0f, 1.0f, 0, 0));
                 continue;
             }
 
             drone.setCameraActive(true);
             syncSessionToPlayer(level, player, drone);
+        }
+
+        if (changed) {
+            broadcastActivePilots(event.getServer());
         }
     }
 
@@ -257,6 +268,12 @@ public final class DroneManager {
         stopPiloting(player.serverLevel(), player, Component.translatable("msg.breachable.drone_under_attack"));
     }
 
+    public static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            PacketDistributor.sendToPlayer(player, new DronePilotsPayload(new ArrayList<>(ACTIVE_PILOTS.keySet())));
+        }
+    }
+
     public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             Integer id = ACTIVE_PILOTS.remove(player.getUUID());
@@ -267,6 +284,7 @@ public final class DroneManager {
                 } else if (e instanceof ReconDroneEntity drone) {
                     drone.setCameraActive(isAnyonePiloting(id));
                 }
+                broadcastActivePilots(player.serverLevel().getServer());
             }
         }
     }
@@ -283,6 +301,13 @@ public final class DroneManager {
 
     public static int getDroneCount(ServerLevel level) {
         return getAllDrones(level).size();
+    }
+
+    private static void broadcastActivePilots(MinecraftServer server) {
+        DronePilotsPayload payload = new DronePilotsPayload(new ArrayList<>(ACTIVE_PILOTS.keySet()));
+        for (ServerPlayer sp : server.getPlayerList().getPlayers()) {
+            PacketDistributor.sendToPlayer(sp, payload);
+        }
     }
 
     private static List<ReconDroneEntity> getAllDrones(ServerLevel level) {

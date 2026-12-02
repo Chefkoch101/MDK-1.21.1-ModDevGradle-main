@@ -29,8 +29,13 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 
 public final class BreachChargeManager {
+    public static final int DETONATE_NONE = 0;
+    public static final int DETONATE_ARMED = 1;
+    public static final int DETONATE_JAMMED = 2;
+
     private static final List<ArmedCharge> ARMED_CHARGES = new ArrayList<>();
 
     private static final class ArmedCharge {
@@ -118,11 +123,72 @@ public final class BreachChargeManager {
         return true;
     }
 
-    public static boolean tryDetonateOwned(ServerLevel level, Player player) {
+    /** Shared 1:1 breach footprint calculation used by both Server detonation and Client PlacementPreviewRenderer. */
+    public static List<BlockPos> computeTargetBlocks(
+            BlockPos anchor,
+            Direction attachedFace,
+            Direction playerHorizontalFacing,
+            Predicate<BlockPos> canAffectBlock
+    ) {
+        int width = BreachConfig.BREACH_CHARGE_WIDTH.get();
+        int height = BreachConfig.BREACH_CHARGE_HEIGHT.get();
+        int depth = BreachConfig.BREACH_CHARGE_DEPTH.get();
+
+        Direction inward = attachedFace.getOpposite();
+        Direction uDir;
+        Direction vDir;
+        if (attachedFace.getAxis().isHorizontal()) {
+            uDir = attachedFace.getClockWise();
+            vDir = Direction.UP;
+        } else {
+            uDir = playerHorizontalFacing.getClockWise();
+            vDir = playerHorizontalFacing;
+        }
+
+        int uMin = -(width - 1) / 2;
+        int uMax = uMin + width - 1;
+        int vMin;
+        int vMax;
+        if (attachedFace.getAxis().isHorizontal()) {
+            if (height >= 2 && canAffectBlock.test(anchor.below())) {
+                vMin = -1;
+                vMax = height - 2;
+            } else {
+                vMin = 0;
+                vMax = height - 1;
+            }
+        } else {
+            vMin = uMin;
+            vMax = uMax;
+        }
+
+        List<BlockPos> result = new ArrayList<>();
+        for (int d = 0; d < depth; d++) {
+            for (int u = uMin; u <= uMax; u++) {
+                for (int v = vMin; v <= vMax; v++) {
+                    result.add(anchor.relative(uDir, u).relative(vDir, v).relative(inward, d));
+                }
+            }
+        }
+        return result;
+    }
+
+    public static boolean canBreachChargeAffectClient(Level level, BlockPos pos, BlockState state) {
+        if (state.isAir() || state.getDestroySpeed(level, pos) < 0f) return false;
+        if (ReinforcementManager.isClientArmoredBlock(level, pos, state)) return false;
+
+        double maxHardness = BreachConfig.BREACH_CHARGE_MAX_HARDNESS.get();
+        BreachConfig.BlockSpec spec = BreachConfig.getBlockSpec(state);
+        if (spec != null) {
+            return spec.hardness() <= maxHardness;
+        }
+        return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace().equals("chiselsandbits");
+    }
+
+    public static int tryDetonateOwnedDetailed(ServerLevel level, Player player) {
         List<BreachChargeData.PlacedCharge> owned = BreachChargeData.get(level).getByOwner(player.getUUID());
         if (owned.isEmpty()) {
-            player.displayClientMessage(Component.translatable("msg.breachable.breach_none"), true);
-            return false;
+            return DETONATE_NONE;
         }
 
         int armedNow = 0;
@@ -145,12 +211,19 @@ public final class BreachChargeManager {
 
         if (armedNow > 0) {
             level.playSound(null, player.blockPosition(), SoundEvents.LEVER_CLICK, SoundSource.PLAYERS, 0.7f, 1.6f);
-            return true;
+            return DETONATE_ARMED;
         }
+        return anyJammed ? DETONATE_JAMMED : DETONATE_NONE;
+    }
 
-        if (anyJammed) {
+    public static boolean tryDetonateOwned(ServerLevel level, Player player) {
+        int res = tryDetonateOwnedDetailed(level, player);
+        if (res == DETONATE_ARMED) return true;
+        if (res == DETONATE_JAMMED) {
             player.displayClientMessage(Component.translatable("msg.breachable.signal_jammed"), true);
             level.playSound(null, player.blockPosition(), SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.PLAYERS, 0.8f, 0.6f);
+        } else {
+            player.displayClientMessage(Component.translatable("msg.breachable.breach_none"), true);
         }
         return false;
     }
@@ -321,6 +394,7 @@ public final class BreachChargeManager {
         ShieldManager.onExplosion(level, backCenter, 3.2f, (float) maxHardness);
         RazorWireManager.onExplosion(level, backCenter, 3.2f);
         onExplosion(level, blastCenter, 2.5f);
+        ThermiteManager.onExplosion(level, blastCenter, 2.5f);
 
         level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, blastCenter.x, blastCenter.y, blastCenter.z, 1, 0, 0, 0, 0);
         level.sendParticles(ParticleTypes.SMOKE, backCenter.x, backCenter.y, backCenter.z, 24, 0.7, 0.7, 0.7, 0.15);

@@ -346,5 +346,9 @@
   "gui.breachable.admin.site_delete_hint": "§cClic para eliminar este sitio",
   "cmd.breachable.site_not_found": "§c[Breachable] No se encontró el sitio '%s'.",
   "cmd.breachable.site_list_empty": "§7[Breachable] No hay sitios de bomba en la arena activa.",
-  "cmd.breachable.site_list_header": "§b[Breachable] §fSitios en §e%s§f: %s"
+  "cmd.breachable.site_list_header": "§b[Breachable] §fSitios en §e%s§f: %s",
+  "bar.breachable.placing_thermite": "§6[COLOCANDO THERMITE]",
+  "msg.breachable.thermite_placed": "§6¡Carga exotérmica colocada — actívala con el detonador remoto!",
+  "msg.breachable.thermite_cancelled": "§c¡Colocación de carga exotérmica cancelada!",
+  "msg.breachable.thermite_zapped": "§b[DESCARGA] ¡Carga exotérmica destruida por electricidad!"
 }

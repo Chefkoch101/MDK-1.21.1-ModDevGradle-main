@@ -256,6 +256,61 @@ public final class ChiselCompat {
         }
     }
 
+    /** Sleek 2-voxel-thin R6-style Exothermic Thermite mat mounted flush on wall or hatch with red igniter LED. */
+    public static void placeThermiteChargeModel(ServerLevel level, BlockPos pos, Direction attachedFace) {
+        IMutatorFactory factory = IChiselsAndBitsAPI.getInstance().getMutatorFactory();
+        IWorldAreaMutator mutator = factory.in(level, pos);
+
+        BlockInformation body = new BlockInformation(Blocks.BLACK_CONCRETE.defaultBlockState(), Optional.empty());
+        BlockInformation trim = new BlockInformation(Blocks.DEEPSLATE_TILES.defaultBlockState(), Optional.empty());
+        BlockInformation clamp = new BlockInformation(Blocks.IRON_BLOCK.defaultBlockState(), Optional.empty());
+        BlockInformation stripe = new BlockInformation(Blocks.ORANGE_CONCRETE.defaultBlockState(), Optional.empty());
+        BlockInformation led = new BlockInformation(Blocks.REDSTONE_BLOCK.defaultBlockState(), Optional.empty());
+
+        try (var ignored = mutator.batch()) {
+            for (int ix = 0; ix < 16; ix++) {
+                for (int iy = 0; iy < 16; iy++) {
+                    for (int iz = 0; iz < 16; iz++) {
+                        int distFromWall;
+                        int u;
+                        int v;
+                        switch (attachedFace) {
+                            case NORTH -> { distFromWall = 15 - iz; u = ix; v = iy; }
+                            case SOUTH -> { distFromWall = iz; u = ix; v = iy; }
+                            case WEST -> { distFromWall = 15 - ix; u = iz; v = iy; }
+                            case EAST -> { distFromWall = ix; u = iz; v = iy; }
+                            case DOWN -> { distFromWall = 15 - iy; u = ix; v = iz; }
+                            default -> { distFromWall = iy; u = ix; v = iz; }
+                        }
+
+                        if (distFromWall > 2) continue;
+
+                        BlockInformation mat = null;
+                        if (distFromWall <= 1 && u >= 1 && u <= 14 && v >= 1 && v <= 14) {
+                            boolean isClamp = (v == 1 || v == 14) && (u >= 3 && u <= 12);
+                            boolean isBorder = (u == 1 || u == 14 || v == 1 || v == 14);
+                            boolean isXStripe = (Math.abs(u - v) <= 1 || Math.abs((15 - u) - v) <= 1) && u >= 3 && u <= 12 && v >= 3 && v <= 12;
+                            if (isClamp) mat = clamp;
+                            else if (isBorder) mat = trim;
+                            else if (isXStripe && distFromWall == 1) mat = stripe;
+                            else mat = body;
+                        } else if (distFromWall == 2 && u >= 6 && u <= 9 && v >= 6 && v <= 9) {
+                            boolean isLed = (u >= 7 && u <= 8 && v >= 7 && v <= 8);
+                            mat = isLed ? led : clamp;
+                        }
+
+                        if (mat != null) {
+                            mutator.overrideInAreaTarget(
+                                    mat,
+                                    new Vec3((ix + 0.5) / 16.0, (iy + 0.5) / 16.0, (iz + 0.5) / 16.0)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /** Deployable shield 2-block structure with armored glass view slits. */
     public static void placeDeployableShieldBlock(ServerLevel level, BlockPos pos, Direction facing, boolean isTop) {
         IMutatorFactory factory = IChiselsAndBitsAPI.getInstance().getMutatorFactory();

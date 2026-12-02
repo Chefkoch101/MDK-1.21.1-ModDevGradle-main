@@ -63,15 +63,11 @@ public final class MiraManager {
     ) {
         if (!clickedFace.getAxis().isHorizontal()) return false;
 
-        int width = BreachConfig.MIRA_WIDTH.get();
         Direction rightDir = clickedFace.getCounterClockWise();
-        int startOffset = -(width - 1) / 2;
-
-        List<BlockPos> targets = new ArrayList<>(width);
-        for (int i = 0; i < width; i++) {
-            BlockPos p = clickedPos.relative(rightDir, startOffset + i).immutable();
+        List<BlockPos> targets = computeTargetBlocks(clickedPos, clickedFace);
+        if (targets.isEmpty()) return false;
+        for (BlockPos p : targets) {
             if (!canPlaceMiraAt(level, p)) return false;
-            targets.add(p);
         }
 
         BlockPos canisterPos = targets.get(0);
@@ -225,6 +221,19 @@ public final class MiraManager {
         } else {
             level.playSound(null, pos, SoundEvents.ANVIL_LAND, SoundSource.BLOCKS, 0.5f, 1.55f);
         }
+    }
+
+    /** Shared 1:1 target block calculation for Server placement & Client PlacementPreviewRenderer. */
+    public static List<BlockPos> computeTargetBlocks(BlockPos clickedPos, Direction clickedFace) {
+        if (!clickedFace.getAxis().isHorizontal()) return List.of();
+        int width = BreachConfig.MIRA_WIDTH.get();
+        Direction rightDir = clickedFace.getCounterClockWise();
+        int startOffset = -(width - 1) / 2;
+        List<BlockPos> targets = new ArrayList<>(width);
+        for (int i = 0; i < width; i++) {
+            targets.add(clickedPos.relative(rightDir, startOffset + i).immutable());
+        }
+        return targets;
     }
 
     private static boolean canPlaceMiraAt(ServerLevel level, BlockPos pos) {

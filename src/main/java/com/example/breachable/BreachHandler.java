@@ -59,6 +59,7 @@ public final class BreachHandler {
         BanditData.get(level).removeBattery(pos);
         MuteData.get(level).removeJammer(pos);
         BreachChargeData.get(level).removeAt(pos);
+        ThermiteData.get(level).removeAt(pos);
         FoamData.get(level).removeFoamBlock(pos);
         RazorWireData.get(level).removeWire(pos);
         EntryTrapData.get(level).removeTrap(pos);
@@ -103,6 +104,7 @@ public final class BreachHandler {
         if (BanditManager.tryDestroyBatteryAt(level, pos)
                 || MuteManager.tryDestroyJammerAt(level, pos)
                 || BreachChargeManager.tryDestroyChargeAt(level, pos)
+                || ThermiteManager.tryDestroyChargeAt(level, pos)
                 || EntryTrapManager.tryDestroyTrapAt(level, pos)) {
             if (eventObj instanceof ICancellableEvent cancellable) {
                 cancellable.setCanceled(true);
@@ -229,6 +231,7 @@ public final class BreachHandler {
         if (BanditManager.tryDestroyBatteryAt(level, pos)
                 || MuteManager.tryDestroyJammerAt(level, pos)
                 || BreachChargeManager.tryDestroyChargeAt(level, pos)
+                || ThermiteManager.tryDestroyChargeAt(level, pos)
                 || EntryTrapManager.tryDestroyTrapAt(level, pos)) {
             return;
         }
@@ -398,6 +401,7 @@ public final class BreachHandler {
         BanditManager.onExplosion(level, center, rawRadius);
         MuteManager.onExplosion(level, center, rawRadius);
         BreachChargeManager.onExplosion(level, center, rawRadius);
+        ThermiteManager.onExplosion(level, center, rawRadius);
         RazorWireManager.onExplosion(level, center, rawRadius);
         EntryTrapManager.onExplosion(level, center, rawRadius);
         ShieldManager.onExplosion(level, center, rawRadius, blastPen);

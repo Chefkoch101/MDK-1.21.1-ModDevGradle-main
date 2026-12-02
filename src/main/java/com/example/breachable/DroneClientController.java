@@ -2,9 +2,9 @@ package com.example.breachable;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.resources.language.I18n;
 import net.minecraft.client.player.Input;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
@@ -24,22 +24,48 @@ import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.client.event.ViewportEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-/** Client camera hijack, input forwarding (freezing the player body), and tactical drone HUD. */
+/**
+ * Client camera hijack, decoupled mouse-delta input forwarding (freezing the player body & looking down
+ * at the 3D Drone Controller Tablet without spinning the character), and tactical drone/camera HUD.
+ */
 @EventBusSubscriber(modid = Breachable.MOD_ID, bus = EventBusSubscriber.Bus.GAME, value = Dist.CLIENT)
 public final class DroneClientController {
+    private static final float CONTROLLER_LOOK_PITCH = 34.0F;
+
     private static boolean localActive = false;
     private static int activeDroneId = -1;
-    private static float savedPlayerYaw = 0.0f;
-    private static float savedPlayerPitch = 0.0f;
+    private static float savedPlayerYaw = 0.0F;
+    private static float savedPlayerPitch = 0.0F;
+    private static float droneYaw = 0.0F;
+    private static float dronePitch = 0.0F;
     private static boolean pendingScan = false;
     private static boolean pendingCycle = false;
 
     private DroneClientController() {}
 
+    public static boolean isLocalPiloting() {
+        return localActive && DroneClientState.isPiloting();
+    }
+
     @SubscribeEvent
     public static void onClientLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         forceRestoreCamera();
         DroneClientState.clear();
+    }
+
+    /**
+     * Captures any mouse rotation delta BEFORE LocalPlayer.tick() sends position/rotation packets to the server,
+     * keeping the player's body completely stationary and staring down at their 3D Drone Controller Tablet.
+     */
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void onClientTickPre(ClientTickEvent.Pre event) {
+        if (!localActive || !DroneClientState.isPiloting()) return;
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+        if (player == null || mc.level == null) return;
+
+        boolean isCam = isStaticCamEntity(mc.getCameraEntity());
+        consumeMouseDeltaAndLockPlayer(player, isCam);
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
@@ -66,13 +92,14 @@ public final class DroneClientController {
         Entity entity = mc.level.getEntity(targetId);
 
         if (!(entity instanceof ReconDroneEntity drone) || !drone.isAlive()) {
-            // Wait briefly if spawn packet lags by a tick; restore immediately if camera points at a dead drone
             if (mc.getCameraEntity() instanceof ReconDroneEntity cam && !cam.isAlive()) {
                 forceRestoreCamera();
             }
             sanitizeCrosshairTarget(mc);
             return;
         }
+
+        boolean isCam = isStaticCamEntity(drone);
 
         // Bind client camera to drone on entry or cycle
         if (!localActive || activeDroneId != targetId || mc.getCameraEntity() != drone) {
@@ -82,29 +109,23 @@ public final class DroneClientController {
             }
             localActive = true;
             activeDroneId = targetId;
-            player.setYRot(drone.getYRot());
-            player.yRotO = drone.getYRot();
-            boolean isCam = (drone instanceof StickyCamEntity) || (drone instanceof HoloDecoyEntity) || (drone instanceof TwinShellEntity);
-            player.setXRot(Mth.clamp(drone.getXRot(), isCam ? -85.0f : -55.0f, isCam ? 85.0f : 35.0f));
-            player.xRotO = player.getXRot();
+            droneYaw = drone.getYRot();
+            dronePitch = clampDronePitch(drone.getXRot(), isCam);
+            lockPlayerPoseToController(player);
             mc.setCameraEntity(drone);
         }
 
-        // Sync look angles locally right away for lag-free mouse aim
+        // Harvest any mouse delta, keep player locked on controller, and sync local drone orientation immediately
+        consumeMouseDeltaAndLockPlayer(player, isCam);
         if (!DroneClientState.isJammed()) {
-            boolean isCam = (drone instanceof StickyCamEntity) || (drone instanceof HoloDecoyEntity) || (drone instanceof TwinShellEntity);
-            float yaw = player.getYRot();
-            float pitch = Mth.clamp(player.getXRot(), isCam ? -85.0f : -55.0f, isCam ? 85.0f : 35.0f);
-            player.setXRot(pitch);
-            drone.setYRot(yaw);
-            drone.yRotO = yaw;
-            drone.setYHeadRot(yaw);
-            drone.yHeadRotO = yaw;
-            drone.setXRot(pitch);
-            drone.xRotO = pitch;
+            drone.setYRot(droneYaw);
+            drone.yRotO = droneYaw;
+            drone.setYHeadRot(droneYaw);
+            drone.yHeadRotO = droneYaw;
+            drone.setXRot(dronePitch);
+            drone.xRotO = dronePitch;
         }
 
-        // Prevents third-party HUD crashes (e.g. TarkovCraft) when the drone camera looks back at the player's own body
         sanitizeCrosshairTarget(mc);
     }
 
@@ -124,15 +145,18 @@ public final class DroneClientController {
         LocalPlayer player = mc.player;
         if (player == null) return;
 
+        boolean isCam = isStaticCamEntity(mc.getCameraEntity());
+        consumeMouseDeltaAndLockPlayer(player, isCam);
+
         Input input = event.getInput();
-        float forward = mc.screen == null ? input.forwardImpulse : 0.0f;
-        float strafe = mc.screen == null ? input.leftImpulse : 0.0f;
+        float forward = mc.screen == null ? input.forwardImpulse : 0.0F;
+        float strafe = mc.screen == null ? input.leftImpulse : 0.0F;
         boolean jump = mc.screen == null && input.jumping;
         boolean exit = mc.screen == null && input.shiftKeyDown;
 
         // Freeze player body movement while piloting
-        input.forwardImpulse = 0.0f;
-        input.leftImpulse = 0.0f;
+        input.forwardImpulse = 0.0F;
+        input.leftImpulse = 0.0F;
         input.up = false;
         input.down = false;
         input.left = false;
@@ -145,16 +169,12 @@ public final class DroneClientController {
         pendingScan = false;
         pendingCycle = false;
 
-        boolean isCam = (mc.getCameraEntity() instanceof StickyCamEntity) || (mc.getCameraEntity() instanceof HoloDecoyEntity) || (mc.getCameraEntity() instanceof TwinShellEntity);
-        float yaw = player.getYRot();
-        float pitch = Mth.clamp(player.getXRot(), isCam ? -85.0f : -55.0f, isCam ? 85.0f : 35.0f);
-
         PacketDistributor.sendToServer(new DroneControlPayload(
                 activeDroneId,
                 forward,
                 strafe,
-                yaw,
-                pitch,
+                droneYaw,
+                dronePitch,
                 jump,
                 scanNow,
                 cycleNow,
@@ -193,22 +213,21 @@ public final class DroneClientController {
         if (!localActive || !DroneClientState.isPiloting()) return;
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
-        if (player == null || !(mc.getCameraEntity() instanceof ReconDroneEntity)) return;
+        if (player == null || !(mc.getCameraEntity() instanceof ReconDroneEntity drone)) return;
 
-        boolean isCam = (mc.getCameraEntity() instanceof StickyCamEntity) || (mc.getCameraEntity() instanceof HoloDecoyEntity) || (mc.getCameraEntity() instanceof TwinShellEntity);
-        float yaw = player.getYRot();
-        float pitch = Mth.clamp(player.getXRot(), isCam ? -85.0f : -55.0f, isCam ? 85.0f : 35.0f);
+        boolean isCam = isStaticCamEntity(drone);
+        consumeMouseDeltaAndLockPlayer(player, isCam);
 
         if (DroneClientState.isJammed()) {
             long t = System.currentTimeMillis();
             float jitterYaw = (float) (Math.sin(t * 0.09) * 1.8);
             float jitterPitch = (float) (Math.cos(t * 0.13) * 1.4);
-            event.setYaw(yaw + jitterYaw);
-            event.setPitch(pitch + jitterPitch);
+            event.setYaw(droneYaw + jitterYaw);
+            event.setPitch(dronePitch + jitterPitch);
             event.setRoll((float) (Math.sin(t * 0.17) * 2.2));
         } else {
-            event.setYaw(yaw);
-            event.setPitch(pitch);
+            event.setYaw(droneYaw);
+            event.setPitch(dronePitch);
         }
     }
 
@@ -252,68 +271,94 @@ public final class DroneClientController {
         gg.fill(w - pad - c, h - pad - 2, w - pad, h - pad, borderCol);
         gg.fill(w - pad - 2, h - pad - c, w - pad, h - pad, borderCol);
 
-        // Top-left REC header
-        boolean blink = (now / 500L) % 2L == 0L;
-        if (blink) {
-            int dotCol = isHoloDecoy ? 0xFF44EEFF : (isDemoDrone ? 0xFFFF6622 : 0xFFFF2222);
-            gg.fill(pad + 8, pad + 8, pad + 14, pad + 14, dotCol);
-        }
-        String camTitle;
+        // Top camera title bar with blinking REC indicator
+        String title;
         if (isHoloDecoy) {
-            camTitle = I18n.get("hud.breachable.holo_decoy.title");
+            title = I18n.get("hud.breachable.holo_decoy.title");
         } else if (isDemoDrone) {
-            camTitle = I18n.get("hud.breachable.demo_drone.title");
+            title = I18n.get("hud.breachable.demo_drone.title");
         } else if (isTwinShell) {
-            camTitle = I18n.get("hud.breachable.twin_shell.title",
-                    DroneClientState.getDroneIndex(), DroneClientState.getTotalDrones());
+            title = I18n.get("hud.breachable.twin_shell.title", DroneClientState.getDroneIndex(), DroneClientState.getTotalDrones());
+        } else if (isStickyCam) {
+            title = I18n.get("hud.breachable.sticky_cam.title", DroneClientState.getDroneIndex(), DroneClientState.getTotalDrones());
         } else {
-            camTitle = I18n.get(isStickyCam ? "hud.breachable.sticky_cam.title" : "hud.breachable.drone.cam_title",
-                    DroneClientState.getDroneIndex(), DroneClientState.getTotalDrones());
+            title = I18n.get("hud.breachable.drone.cam_title", DroneClientState.getDroneIndex(), DroneClientState.getTotalDrones());
         }
-        int titleCol = jammed ? 0xFF5555 : (isDemoDrone ? 0xFFAA55 : 0x88EEFF);
-        gg.drawString(mc.font, camTitle, pad + 18, pad + 7, titleCol);
 
-        // Static interference overlay when jammed
+        int titleW = mc.font.width(title);
+        int barX = (w - titleW) / 2 - 14;
+        gg.fill(barX, pad + 2, barX + titleW + 24, pad + 16, 0x99060C12);
+        boolean recBlink = ((now / 500L) & 1L) == 0L;
+        if (recBlink) {
+            int dotCol = isHoloDecoy ? 0xFF44EEFF : 0xFFFF3333;
+            gg.fill(barX + 5, pad + 6, barX + 10, pad + 11, dotCol);
+        }
+        gg.drawString(mc.font, title, barX + 15, pad + 5, jammed ? 0xFFFF6666 : 0xFFE6F8FF);
+
+        // Center tactical reticle
+        int cx = w / 2;
+        int cy = h / 2;
+        int retCol = jammed ? 0xCCFF4444 : borderCol;
+        gg.fill(cx - 10, cy, cx - 4, cy + 1, retCol);
+        gg.fill(cx + 5, cy, cx + 11, cy + 1, retCol);
+        gg.fill(cx, cy - 10, cx + 1, cy - 4, retCol);
+        gg.fill(cx, cy + 5, cx + 1, cy + 11, retCol);
+        gg.fill(cx, cy, cx + 1, cy + 1, 0xEEFFFFFF);
+
+        // Jammed warning banner
         if (jammed) {
-            int seed = (int) (now / 45L);
-            for (int i = 0; i < 24; i++) {
-                int hash = (seed * 31 + i * 97) * 0x9E3779B1;
-                int sy = Math.abs(hash) % Math.max(1, h - 8);
-                int sh = 2 + (Math.abs(hash >> 8) % 8);
-                int alpha = 0x35 + (Math.abs(hash >> 16) % 0x55);
-                int col = (alpha << 24) | 0xCCCCCC;
-                gg.fill(0, sy, w, Math.min(h, sy + sh), col);
-            }
-            gg.drawCenteredString(mc.font, I18n.get("hud.breachable.drone.jammed"), w / 2, h / 2 - 12, 0xFF3333);
-        } else {
-            // Minimal center crosshair
-            int cx = w / 2;
-            int cy = h / 2;
-            gg.fill(cx - 8, cy, cx - 3, cy + 1, 0xAA66EEFF);
-            gg.fill(cx + 4, cy, cx + 9, cy + 1, 0xAA66EEFF);
-            gg.fill(cx, cy - 8, cx + 1, cy - 3, 0xAA66EEFF);
-            gg.fill(cx, cy + 4, cx + 1, cy + 9, 0xAA66EEFF);
-            gg.fill(cx, cy, cx + 1, cy + 1, 0xFFFFFFFF);
+            String jamTxt = I18n.get("hud.breachable.drone.jammed");
+            int jw = mc.font.width(jamTxt);
+            gg.fill(cx - jw / 2 - 8, cy + 20, cx + jw / 2 + 8, cy + 34, 0xCC2A0404);
+            gg.drawCenteredString(mc.font, jamTxt, cx, cy + 23, 0xFFFF5555);
         }
 
-        // Bottom cooldown bars (jump & scan)
-        int barW = 72;
+        // Bottom meter bars (Jump + Scan / Drive Timer / Holo Duration)
+        int meterY = h - 42;
+        int barW = 82;
         int barH = 5;
-        int baseY = h - 38;
-
         if (isHoloDecoy) {
-            drawCooldownBar(gg, mc, w / 2 - barW / 2, baseY, barW, barH, I18n.get("hud.breachable.holo_decoy.duration"), DroneClientState.getScanReadyFrac(), 0xFF44EEFF);
+            drawCooldownBar(
+                    gg, mc, cx - barW / 2, meterY, barW, barH,
+                    I18n.get("hud.breachable.holo_decoy.duration"),
+                    DroneClientState.getScanReadyFrac(),
+                    0xFF44EEFF
+            );
         } else if (isDemoDrone) {
-            drawCooldownBar(gg, mc, w / 2 - barW - 16, baseY, barW, barH, I18n.get("hud.breachable.drone.jump"), DroneClientState.getJumpReadyFrac(), 0xFFFFAA33);
-            drawCooldownBar(gg, mc, w / 2 + 16, baseY, barW, barH, I18n.get("hud.breachable.demo_drone.timer"), DroneClientState.getScanReadyFrac(), 0xFFFF4422);
+            drawCooldownBar(
+                    gg, mc, cx - barW - 10, meterY, barW, barH,
+                    I18n.get("hud.breachable.drone.jump"),
+                    DroneClientState.getJumpReadyFrac(),
+                    0xFF44DDFF
+            );
+            drawCooldownBar(
+                    gg, mc, cx + 10, meterY, barW, barH,
+                    I18n.get("hud.breachable.demo_drone.timer"),
+                    DroneClientState.getScanReadyFrac(),
+                    0xFFFF7722
+            );
         } else if (isStickyCam || isTwinShell) {
-            drawCooldownBar(gg, mc, w / 2 - barW / 2, baseY, barW, barH, I18n.get("hud.breachable.drone.scan"), DroneClientState.getScanReadyFrac(), 0xFFFF5555);
+            drawCooldownBar(
+                    gg, mc, cx - barW / 2, meterY, barW, barH,
+                    I18n.get("hud.breachable.drone.scan"),
+                    DroneClientState.getScanReadyFrac(),
+                    0xFF55FF88
+            );
         } else {
-            drawCooldownBar(gg, mc, w / 2 - barW - 16, baseY, barW, barH, I18n.get("hud.breachable.drone.jump"), DroneClientState.getJumpReadyFrac(), 0xFF44DDFF);
-            drawCooldownBar(gg, mc, w / 2 + 16, baseY, barW, barH, I18n.get("hud.breachable.drone.scan"), DroneClientState.getScanReadyFrac(), 0xFFFF5555);
+            drawCooldownBar(
+                    gg, mc, cx - barW - 10, meterY, barW, barH,
+                    I18n.get("hud.breachable.drone.jump"),
+                    DroneClientState.getJumpReadyFrac(),
+                    0xFF44DDFF
+            );
+            drawCooldownBar(
+                    gg, mc, cx + 10, meterY, barW, barH,
+                    I18n.get("hud.breachable.drone.scan"),
+                    DroneClientState.getScanReadyFrac(),
+                    0xFF55FF88
+            );
         }
 
-        // Bottom controls hint
         String controls;
         if (isHoloDecoy) {
             controls = I18n.get("hud.breachable.holo_decoy.controls");
@@ -325,6 +370,43 @@ public final class DroneClientController {
             controls = I18n.get("hud.breachable.drone.controls");
         }
         gg.drawCenteredString(mc.font, controls, w / 2, h - 20, 0xCCDDDD);
+    }
+
+    private static boolean isStaticCamEntity(Entity entity) {
+        return (entity instanceof StickyCamEntity)
+                || (entity instanceof HoloDecoyEntity)
+                || (entity instanceof TwinShellEntity);
+    }
+
+    private static float clampDronePitch(float pitch, boolean isCam) {
+        return Mth.clamp(pitch, isCam ? -85.0F : -55.0F, isCam ? 85.0F : 35.0F);
+    }
+
+    private static void consumeMouseDeltaAndLockPlayer(LocalPlayer player, boolean isCam) {
+        float deltaYaw = Mth.wrapDegrees(player.getYRot() - savedPlayerYaw);
+        float deltaPitch = player.getXRot() - CONTROLLER_LOOK_PITCH;
+
+        if (!DroneClientState.isJammed()) {
+            if (Math.abs(deltaYaw) > 0.0001F) {
+                droneYaw = Mth.wrapDegrees(droneYaw + deltaYaw);
+            }
+            if (Math.abs(deltaPitch) > 0.0001F) {
+                dronePitch = clampDronePitch(dronePitch + deltaPitch, isCam);
+            }
+        }
+
+        lockPlayerPoseToController(player);
+    }
+
+    private static void lockPlayerPoseToController(LocalPlayer player) {
+        player.setYRot(savedPlayerYaw);
+        player.yRotO = savedPlayerYaw;
+        player.setYHeadRot(savedPlayerYaw);
+        player.yHeadRotO = savedPlayerYaw;
+        player.yBodyRot = savedPlayerYaw;
+        player.yBodyRotO = savedPlayerYaw;
+        player.setXRot(CONTROLLER_LOOK_PITCH);
+        player.xRotO = CONTROLLER_LOOK_PITCH;
     }
 
     private static void drawCooldownBar(
@@ -340,8 +422,8 @@ public final class DroneClientController {
     ) {
         gg.drawCenteredString(mc.font, label, x + w / 2, y - 10, 0xCCCCCC);
         gg.fill(x - 1, y - 1, x + w + 1, y + h + 1, 0xAA000000);
-        int fillW = Math.round(w * Mth.clamp(frac, 0.0f, 1.0f));
-        int col = frac >= 0.99f ? readyCol : 0xFF888888;
+        int fillW = Math.round(w * Mth.clamp(frac, 0.0F, 1.0F));
+        int col = frac >= 0.99F ? readyCol : 0xFF888888;
         gg.fill(x, y, x + fillW, y + h, col);
     }
 
@@ -370,6 +452,8 @@ public final class DroneClientController {
             if (localActive) {
                 mc.player.setYRot(savedPlayerYaw);
                 mc.player.yRotO = savedPlayerYaw;
+                mc.player.setYHeadRot(savedPlayerYaw);
+                mc.player.yHeadRotO = savedPlayerYaw;
                 mc.player.setXRot(savedPlayerPitch);
                 mc.player.xRotO = savedPlayerPitch;
             }

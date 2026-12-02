@@ -1078,6 +1078,16 @@ public final class MatchManager {
 
         // Planted defuser: periodic beep and disarm progress
         if (phase == Phase.PLANTED && plantedDefuserPos != null) {
+            if (!(level.getBlockState(plantedDefuserPos).getBlock() instanceof DefuserBlock)) {
+                // Defuser block was removed externally (e.g. broken in Creative or /setblock) -> clean up immediately
+                BlockPos removedPos = plantedDefuserPos;
+                plantedDefuserPos = null;
+                defusingPlayerUuid = null;
+                defuseProgressTicks = 0;
+                level.playSound(null, removedPos, SoundEvents.BEACON_DEACTIVATE, SoundSource.BLOCKS, 1.1f, 1.4f);
+                endRound(level, "DEF", "reason.breachable.defused");
+                return;
+            }
             int beepInterval = phaseTicksRemaining < 100 ? 6 : (phaseTicksRemaining < 200 ? 10 : 20);
             if (gameTime % beepInterval == 0) {
                 level.playSound(null, plantedDefuserPos, SoundEvents.NOTE_BLOCK_BIT.value(), SoundSource.BLOCKS, 1.0f, phaseTicksRemaining < 100 ? 2.0f : 1.55f);

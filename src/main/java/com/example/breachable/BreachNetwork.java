@@ -20,6 +20,11 @@ public final class BreachNetwork {
                 DroneSessionPayload.STREAM_CODEC,
                 BreachNetwork::handleDroneSession
         );
+        registrar.playToClient(
+                DronePilotsPayload.TYPE,
+                DronePilotsPayload.STREAM_CODEC,
+                BreachNetwork::handleDronePilots
+        );
         registrar.playToServer(
                 DroneControlPayload.TYPE,
                 DroneControlPayload.STREAM_CODEC,
@@ -98,6 +103,10 @@ public final class BreachNetwork {
 
     private static void handleDroneSession(DroneSessionPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> DroneClientState.update(payload));
+    }
+
+    private static void handleDronePilots(DronePilotsPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> DronePilotsClientState.update(payload));
     }
 
     private static void handleDroneControl(DroneControlPayload payload, IPayloadContext context) {
