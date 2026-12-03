@@ -38,7 +38,7 @@ public final class PlacementPreviewRenderer {
         LocalPlayer player = mc.player;
         ClientLevel level = mc.level;
         if (player == null || level == null || mc.options.hideGui) return;
-        if (DroneClientController.isLocalPiloting()) return;
+        if (DroneClientController.isLocalPiloting() || player.isUsingItem()) return;
         if (!(mc.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) return;
 
         Item gadget = resolvePreviewGadget(player);
@@ -65,6 +65,10 @@ public final class PlacementPreviewRenderer {
             renderThermitePreview(level, player, origin, face, poseStack, lines);
         } else if (gadget == Breachable.BREACH_CHARGE_ITEM.get()) {
             renderBreachChargePreview(level, player, origin, face, poseStack, lines);
+        } else if (gadget == Breachable.BARRICADE_ITEM.get() || gadget == Breachable.CASTLE_BARRICADE_ITEM.get()) {
+            renderBarricadePreview(level, player, origin, face, gadget == Breachable.CASTLE_BARRICADE_ITEM.get(), poseStack, lines);
+        } else if (gadget == Breachable.SURYA_GATE_ITEM.get()) {
+            renderSuryaPreview(level, player, origin, face, poseStack, lines);
         }
 
         poseStack.popPose();
@@ -83,7 +87,10 @@ public final class PlacementPreviewRenderer {
         return item == Breachable.REINFORCEMENT_ITEM.get()
                 || item == Breachable.MIRA_WINDOW_ITEM.get()
                 || item == Breachable.THERMITE_ITEM.get()
-                || item == Breachable.BREACH_CHARGE_ITEM.get();
+                || item == Breachable.BREACH_CHARGE_ITEM.get()
+                || item == Breachable.BARRICADE_ITEM.get()
+                || item == Breachable.CASTLE_BARRICADE_ITEM.get()
+                || item == Breachable.SURYA_GATE_ITEM.get();
     }
 
     // =========================================================================
@@ -222,6 +229,46 @@ public final class PlacementPreviewRenderer {
         if (valid) {
             drawFacePad(ps, lines, List.of(origin), face, 0.18, 0.03, 1.00F, 0.96F, 0.45F, 0.95F);
         }
+    }
+
+    // =========================================================================
+    // 5. BARRICADE & CASTLE ARMOR PANEL PREVIEW (1:1 with BarricadeManager.computePreviewBlocks)
+    // =========================================================================
+    private static void renderBarricadePreview(
+            ClientLevel level, LocalPlayer player, BlockPos origin, Direction face, boolean armored,
+            PoseStack ps, VertexConsumer lines
+    ) {
+        List<BlockPos> opening = BarricadeManager.computePreviewBlocks(level, origin, face, player.getDirection());
+        if (opening.isEmpty()) {
+            drawBlockOutline(ps, lines, origin.relative(face), 0.04, 1.00F, 0.22F, 0.22F, 0.78F);
+            return;
+        }
+
+        float r = armored ? 0.52F : 1.00F;
+        float g = armored ? 0.74F : 0.84F;
+        float b = armored ? 0.96F : 0.16F;
+        for (BlockPos pos : opening) {
+            drawBlockOutline(ps, lines, pos, 0.03, r, g, b, 0.78F);
+        }
+        drawBoundingBox(ps, lines, opening, 0.008, r, g, b, 0.98F);
+    }
+
+    // =========================================================================
+    // 6. ARUNI SURYA LASER GATE PREVIEW (1:1 with BarricadeManager.computePreviewBlocks)
+    // =========================================================================
+    private static void renderSuryaPreview(
+            ClientLevel level, LocalPlayer player, BlockPos origin, Direction face,
+            PoseStack ps, VertexConsumer lines
+    ) {
+        List<BlockPos> opening = BarricadeManager.computePreviewBlocks(level, origin, face, player.getDirection());
+        if (opening.isEmpty()) {
+            drawBlockOutline(ps, lines, origin.relative(face), 0.04, 1.00F, 0.22F, 0.22F, 0.78F);
+            return;
+        }
+        for (BlockPos pos : opening) {
+            drawBlockOutline(ps, lines, pos, 0.03, 1.00F, 0.24F, 0.14F, 0.80F);
+        }
+        drawBoundingBox(ps, lines, opening, 0.008, 1.00F, 0.36F, 0.14F, 0.98F);
     }
 
     // =========================================================================

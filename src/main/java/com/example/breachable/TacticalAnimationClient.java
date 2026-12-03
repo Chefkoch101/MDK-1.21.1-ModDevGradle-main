@@ -1,6 +1,7 @@
 package com.example.breachable;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ChatScreen;
@@ -9,12 +10,17 @@ import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.resources.PlayerSkin;
+import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
@@ -28,6 +34,8 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
 import net.neoforged.neoforge.client.event.RenderHandEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.event.ViewportEvent;
 import net.neoforged.neoforge.client.event.RenderPlayerEvent;
 import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
 import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
@@ -35,6 +43,7 @@ import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix4f;
 
 /**
  * Pure NeoForge 1.21.1 client animations & 3D renderers:
@@ -58,6 +67,10 @@ public final class TacticalAnimationClient {
     private static int activeHackerScreenFrame = -1;
     private static float pulseOpenOverride = -1.0F;
     private static boolean scannerActiveRender = false;
+    private static float reinforceLockOverride = -1.0F;
+    private static float barricadeUnrollOverride = -1.0F;
+    private static float breachChargeFoldOverride = -1.0F;
+    private static boolean breachChargeLedArmedOverride = false;
     private static long detonatorAnimStartMs = 0L;
     private static long hackerSentAnimStartMs = 0L;
 
@@ -110,6 +123,28 @@ public final class TacticalAnimationClient {
         return scannerActiveRender;
     }
 
+    public static float getReinforceLockOverride() {
+        return reinforceLockOverride;
+    }
+
+    public static float getBarricadeUnrollOverride() {
+        return barricadeUnrollOverride;
+    }
+
+    public static float getBreachChargeFoldFraction() {
+        if (breachChargeFoldOverride >= 0.0F) {
+            return breachChargeFoldOverride;
+        }
+        return 0.45F;
+    }
+
+    public static boolean isBreachChargeLedArmed() {
+        if (breachChargeFoldOverride >= 0.0F) {
+            return breachChargeLedArmedOverride;
+        }
+        return false;
+    }
+
     @SubscribeEvent
     public static void registerLayerDefinitions(EntityRenderersEvent.RegisterLayerDefinitions event) {
         event.registerLayerDefinition(DefuserModel.LAYER_LOCATION, DefuserModel::createBodyLayer);
@@ -117,11 +152,19 @@ public final class TacticalAnimationClient {
         event.registerLayerDefinition(SignalHackerModel.LAYER_LOCATION, SignalHackerModel::createBodyLayer);
         event.registerLayerDefinition(PulseSensorModel.LAYER_LOCATION, PulseSensorModel::createBodyLayer);
         event.registerLayerDefinition(TacticalScannerModel.LAYER_LOCATION, TacticalScannerModel::createBodyLayer);
+        event.registerLayerDefinition(ReinforcementModel.LAYER_LOCATION, ReinforcementModel::createBodyLayer);
+        event.registerLayerDefinition(BarricadeModel.LAYER_LOCATION, BarricadeModel::createBodyLayer);
+        event.registerLayerDefinition(BreachChargeModel.LAYER_LOCATION, BreachChargeModel::createBodyLayer);
+        event.registerLayerDefinition(MaverickTorchModel.LAYER_LOCATION, MaverickTorchModel::createBodyLayer);
         DefuserItemRenderer.invalidateModel();
         ThermiteItemRenderer.invalidateModel();
         SignalHackerItemRenderer.invalidateModel();
         PulseSensorItemRenderer.invalidateModel();
         TacticalScannerItemRenderer.invalidateModel();
+        ReinforcementItemRenderer.invalidateModel();
+        BarricadeItemRenderer.invalidateModel();
+        BreachChargeItemRenderer.invalidateModel();
+        MaverickTorchItemRenderer.invalidateModel();
     }
 
     @SubscribeEvent
@@ -456,6 +499,167 @@ public final class TacticalAnimationClient {
                 return true;
             }
         }, Breachable.TACTICAL_SCANNER_ITEM.get());
+
+        // 8. Steel Wall Reinforcement: 3D corrugated steel panel + hinged red locking crossbar
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return ReinforcementItemRenderer.getInstance();
+            }
+
+            @Override
+            public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+                return HumanoidModel.ArmPose.CROSSBOW_HOLD;
+            }
+
+            @Override
+            public boolean applyForgeHandTransform(
+                    PoseStack poseStack,
+                    LocalPlayer player,
+                    HumanoidArm arm,
+                    ItemStack itemInHand,
+                    float partialTick,
+                    float equipProcess,
+                    float swingProcess
+            ) {
+                lastPartialTick = partialTick;
+                int side = (arm == HumanoidArm.RIGHT) ? 1 : -1;
+                float sway = Mth.sin((player.tickCount + partialTick) * 0.06F) * 0.008F;
+
+                poseStack.translate(side * 0.50F, -0.48F + equipProcess * -0.60F + sway, -0.82F);
+                poseStack.mulPose(Axis.YP.rotationDegrees(side * -22.0F));
+                poseStack.mulPose(Axis.XP.rotationDegrees(10.0F - equipProcess * 30.0F));
+                if (swingProcess > 0.0F) {
+                    float swing = Mth.sin(Mth.sqrt(swingProcess) * Mth.PI);
+                    poseStack.translate(0.0F, 0.05F * swing, -0.10F * swing);
+                }
+                return true;
+            }
+        }, Breachable.REINFORCEMENT_ITEM.get());
+
+        // 9. Wood Barricade & Castle Armored Panel: 3D folding slat panels
+        IClientItemExtensions barricadeExt = new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return BarricadeItemRenderer.getInstance();
+            }
+
+            @Override
+            public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+                return HumanoidModel.ArmPose.CROSSBOW_HOLD;
+            }
+
+            @Override
+            public boolean applyForgeHandTransform(
+                    PoseStack poseStack,
+                    LocalPlayer player,
+                    HumanoidArm arm,
+                    ItemStack itemInHand,
+                    float partialTick,
+                    float equipProcess,
+                    float swingProcess
+            ) {
+                lastPartialTick = partialTick;
+                int side = (arm == HumanoidArm.RIGHT) ? 1 : -1;
+                float sway = Mth.sin((player.tickCount + partialTick) * 0.07F) * 0.008F;
+
+                poseStack.translate(side * 0.48F, -0.46F + equipProcess * -0.58F + sway, -0.80F);
+                poseStack.mulPose(Axis.YP.rotationDegrees(side * -20.0F));
+                poseStack.mulPose(Axis.XP.rotationDegrees(8.0F - equipProcess * 28.0F));
+                if (swingProcess > 0.0F) {
+                    float swing = Mth.sin(Mth.sqrt(swingProcess) * Mth.PI);
+                    poseStack.translate(0.0F, -0.05F * swing, -0.10F * swing);
+                }
+                return true;
+            }
+        };
+        event.registerItem(barricadeExt, Breachable.BARRICADE_ITEM.get());
+        event.registerItem(barricadeExt, Breachable.CASTLE_BARRICADE_ITEM.get());
+
+        // 10. Soft Breach Charge: 3D folding yellow-hazard mat + 1.5s two-handed slap & arm animation
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return BreachChargeItemRenderer.getInstance();
+            }
+
+            @Override
+            public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+                return HumanoidModel.ArmPose.CROSSBOW_HOLD;
+            }
+
+            @Override
+            public boolean applyForgeHandTransform(
+                    PoseStack poseStack,
+                    LocalPlayer player,
+                    HumanoidArm arm,
+                    ItemStack itemInHand,
+                    float partialTick,
+                    float equipProcess,
+                    float swingProcess
+            ) {
+                lastPartialTick = partialTick;
+                int side = (arm == HumanoidArm.RIGHT) ? 1 : -1;
+                float sway = Mth.sin((player.tickCount + partialTick) * 0.08F) * 0.008F;
+
+                poseStack.translate(side * 0.46F, -0.46F + equipProcess * -0.58F + sway, -0.78F);
+                poseStack.mulPose(Axis.YP.rotationDegrees(side * -22.0F));
+                poseStack.mulPose(Axis.XP.rotationDegrees(8.0F - equipProcess * 30.0F));
+                if (swingProcess > 0.0F) {
+                    float swing = Mth.sin(Mth.sqrt(swingProcess) * Mth.PI);
+                    poseStack.translate(0.0F, 0.0F, -0.14F * swing);
+                    poseStack.mulPose(Axis.XP.rotationDegrees(-14.0F * swing));
+                }
+                return true;
+            }
+        }, Breachable.BREACH_CHARGE_ITEM.get());
+
+        // 11. Maverick Exothermic Breaching Torch: 3D canister + glowing plasma jet & active forward burn stance
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return MaverickTorchItemRenderer.getInstance();
+            }
+
+            @Override
+            public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+                if (entity.isUsingItem() && entity.getUseItem() == stack) {
+                    return HumanoidModel.ArmPose.BOW_AND_ARROW;
+                }
+                return HumanoidModel.ArmPose.ITEM;
+            }
+
+            @Override
+            public boolean applyForgeHandTransform(
+                    PoseStack poseStack,
+                    LocalPlayer player,
+                    HumanoidArm arm,
+                    ItemStack itemInHand,
+                    float partialTick,
+                    float equipProcess,
+                    float swingProcess
+            ) {
+                lastPartialTick = partialTick;
+                int side = (arm == HumanoidArm.RIGHT) ? 1 : -1;
+                boolean burning = player.isUsingItem() && player.getUseItem() == itemInHand;
+
+                if (burning) {
+                    float t = (player.tickCount + partialTick);
+                    float vibX = Mth.sin(t * 2.1F) * 0.005F;
+                    float vibY = Mth.cos(t * 2.7F) * 0.005F;
+                    poseStack.translate(side * 0.24F + vibX, -0.22F + vibY, -0.78F);
+                    poseStack.mulPose(Axis.YP.rotationDegrees(side * 8.0F));
+                    poseStack.mulPose(Axis.XP.rotationDegrees(-6.0F));
+                    return true;
+                }
+
+                float sway = Mth.sin((player.tickCount + partialTick) * 0.08F) * 0.008F;
+                poseStack.translate(side * 0.44F, -0.44F + equipProcess * -0.58F + sway, -0.72F);
+                poseStack.mulPose(Axis.YP.rotationDegrees(side * -12.0F));
+                poseStack.mulPose(Axis.XP.rotationDegrees(-8.0F - equipProcess * 25.0F));
+                return true;
+            }
+        }, Breachable.MAVERICK_TORCH_ITEM.get());
     }
 
     /**
@@ -733,6 +937,144 @@ public final class TacticalAnimationClient {
         renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, gripX + swayX, handY, handZ);
     }
 
+    /**
+     * First-person hands reaching directly onto the REAL wall in front of you during Wall Reinforcement:
+     * - 0.00..0.50: Hands start LOW at the bottom of the wall and pull the steel wall upward to halfway (~50%)!
+     * - 0.50..0.58: Hands reach up onto the giant horizontal RED lever bar jutting out from the steel panel!
+     * - 0.58..0.92: Both hands crank & push the giant red lever downward/inward to drive the rest up to the ceiling!
+     * - 0.92..1.00: Final lock-in slam against the wall!
+     */
+    private static void renderFirstPersonReinforcement(
+            LocalPlayer player,
+            ItemStack stack,
+            PoseStack poseStack,
+            MultiBufferSource buffer,
+            int packedLight,
+            float partialTick
+    ) {
+        DeployLockClientState.ActiveEntry lock = DeployLockClientState.get(player.getUUID());
+        float progress;
+        if (lock != null && lock.mode == DeployLockPayload.MODE_REINFORCE) {
+            progress = lock.getProgress();
+        } else {
+            int total = Math.max(10, stack.getUseDuration(player));
+            float remaining = Math.max(0.0F, player.getUseItemRemainingTicks() - partialTick);
+            progress = Mth.clamp((total - remaining) / (float) total, 0.0F, 1.0F);
+        }
+
+        float[] rig = R6DeployAnimHelper.computeReinforcementRig(progress);
+        float leftX = rig[0], leftY = rig[1], leftZ = rig[2];
+        float rightX = rig[3], rightY = rig[4], rightZ = rig[5];
+
+        Minecraft mc = Minecraft.getInstance();
+        EntityRenderer<? super AbstractClientPlayer> renderer = mc.getEntityRenderDispatcher().getRenderer(player);
+        if (!(renderer instanceof PlayerRenderer playerRenderer)) return;
+
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, false, leftX, leftY, leftZ);
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, rightX, rightY, rightZ);
+    }
+
+    /**
+     * First-person hands reaching onto the REAL doorway/window during Barricade / Castle deployment:
+     * - 0.00..0.52: Both hands reach high to the top lintel and pull the full-size barricade DOWNWARD across the opening.
+     * - 0.52..1.00: Left hand braces the barricade while right hand slams 3 times into the frame ("anschlagen wie in R6")!
+     */
+    private static void renderFirstPersonBarricade(
+            LocalPlayer player,
+            ItemStack stack,
+            PoseStack poseStack,
+            MultiBufferSource buffer,
+            int packedLight,
+            float partialTick
+    ) {
+        DeployLockClientState.ActiveEntry lock = DeployLockClientState.get(player.getUUID());
+        float progress;
+        if (lock != null && (lock.mode == DeployLockPayload.MODE_BARRICADE_WOOD || lock.mode == DeployLockPayload.MODE_BARRICADE_CASTLE)) {
+            progress = lock.getProgress();
+        } else {
+            int total = Math.max(10, stack.getUseDuration(player));
+            float remaining = Math.max(0.0F, player.getUseItemRemainingTicks() - partialTick);
+            progress = Mth.clamp((total - remaining) / (float) total, 0.0F, 1.0F);
+        }
+
+        float[] rig = R6DeployAnimHelper.computeBarricadeRig(progress);
+        float leftX = rig[0], leftY = rig[1], leftZ = rig[2];
+        float rightX = rig[4], rightY = rig[5], rightZ = rig[6];
+
+        Minecraft mc = Minecraft.getInstance();
+        EntityRenderer<? super AbstractClientPlayer> renderer = mc.getEntityRenderDispatcher().getRenderer(player);
+        if (!(renderer instanceof PlayerRenderer playerRenderer)) return;
+
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, false, leftX, leftY, leftZ);
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, rightX, rightY, rightZ);
+    }
+
+    /**
+     * Renders Rainbow Six Siege's snappy 1.5s first-person Soft Breach Charge placement with BOTH real player hands:
+     * - Phase 1 (0.00..0.24): Raise folded charge & unfold lower pad flat.
+     * - Phase 2 (0.24..0.52): Crisp forward slap flat onto the wall/barricade/hatch.
+     * - Phase 3 (0.52..0.78): Both hands smooth downward along the yellow hazard edges.
+     * - Phase 4 (0.78..1.00): Right hand taps the center detonator puck -> LED flips to bright armed green!
+     */
+    private static void renderFirstPersonBreachCharge(
+            LocalPlayer player,
+            ItemStack stack,
+            PoseStack poseStack,
+            MultiBufferSource buffer,
+            int packedLight,
+            float partialTick
+    ) {
+        int total = Math.max(10, stack.getUseDuration(player));
+        float remaining = Math.max(0.0F, player.getUseItemRemainingTicks() - partialTick);
+        float progress = Mth.clamp((total - remaining) / (float) total, 0.0F, 1.0F);
+
+        float raise = smoothStep(progress / 0.24F);
+        float slap = smoothStep((progress - 0.22F) / 0.24F);
+        float smoothDown = smoothStep((progress - 0.48F) / 0.28F);
+        float armTap = smoothStep((progress - 0.78F) / 0.16F);
+        float armClickKick = progress >= 0.84F
+                ? Mth.sin(Mth.clamp((progress - 0.84F) / 0.16F, 0.0F, 1.0F) * Mth.PI) * 0.045F
+                : 0.0F;
+
+        float matY = Mth.lerp(raise, -0.54F, -0.05F);
+        float matZ = Mth.lerp(raise, -0.66F, -0.78F) - slap * 0.15F;
+        float matRotX = Mth.lerp(raise, 24.0F, 0.0F);
+
+        breachChargeFoldOverride = Mth.lerp(smoothStep(progress / 0.34F), 0.90F, 0.0F);
+        breachChargeLedArmedOverride = (progress >= 0.84F);
+
+        poseStack.pushPose();
+        poseStack.translate(0.0F, matY, matZ);
+        poseStack.mulPose(Axis.XP.rotationDegrees(matRotX));
+        poseStack.scale(0.92F, 0.92F, 0.92F);
+        poseStack.translate(-0.5F, -0.5F, -0.5F);
+        BreachChargeItemRenderer.getInstance().renderByItem(
+                stack,
+                ItemDisplayContext.FIRST_PERSON_RIGHT_HAND,
+                poseStack,
+                buffer,
+                packedLight,
+                OverlayTexture.NO_OVERLAY
+        );
+        poseStack.popPose();
+        breachChargeFoldOverride = -1.0F;
+
+        Minecraft mc = Minecraft.getInstance();
+        EntityRenderer<? super AbstractClientPlayer> renderer = mc.getEntityRenderDispatcher().getRenderer(player);
+        if (!(renderer instanceof PlayerRenderer playerRenderer)) return;
+
+        float leftX = -0.32F;
+        float leftY = Mth.lerp(raise, -0.44F, 0.06F) - smoothDown * 0.24F;
+        float leftZ = matZ + 0.07F;
+
+        float rightX = Mth.lerp(armTap, 0.32F, 0.04F);
+        float rightY = Mth.lerp(armTap, Mth.lerp(raise, -0.44F, 0.06F) - smoothDown * 0.24F, -0.05F);
+        float rightZ = matZ + 0.07F - armClickKick;
+
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, false, leftX, leftY, leftZ);
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, rightX, rightY, rightZ);
+    }
+
     private static void renderFirstPersonPlayerArm(
             PlayerRenderer playerRenderer,
             AbstractClientPlayer player,
@@ -851,6 +1193,58 @@ public final class TacticalAnimationClient {
                             isPulse
                     );
                 }
+                return;
+            }
+
+            // 4. R6 Steel Wall Reinforcement (two-handed heavy upward push + red locking crossbar slam!)
+            if (player.isUsingItem() && player.getUseItem().is(Breachable.REINFORCEMENT_ITEM.get())) {
+                event.setCanceled(true);
+                if (event.getHand() == player.getUsedItemHand()) {
+                    lastPartialTick = event.getPartialTick();
+                    renderFirstPersonReinforcement(
+                            player,
+                            player.getUseItem(),
+                            event.getPoseStack(),
+                            event.getMultiBufferSource(),
+                            event.getPackedLight(),
+                            event.getPartialTick()
+                    );
+                }
+                return;
+            }
+
+            // 5. R6 Wood Barricade & Castle Armored Panel (two-handed pull-down + corner nail-in!)
+            if (player.isUsingItem() && (player.getUseItem().is(Breachable.BARRICADE_ITEM.get())
+                    || player.getUseItem().is(Breachable.CASTLE_BARRICADE_ITEM.get()))) {
+                event.setCanceled(true);
+                if (event.getHand() == player.getUsedItemHand()) {
+                    lastPartialTick = event.getPartialTick();
+                    renderFirstPersonBarricade(
+                            player,
+                            player.getUseItem(),
+                            event.getPoseStack(),
+                            event.getMultiBufferSource(),
+                            event.getPackedLight(),
+                            event.getPartialTick()
+                    );
+                }
+                return;
+            }
+
+            // 6. R6 Soft Breach Charge (snappy 1.5s two-handed slap, smooth & LED arm!)
+            if (player.isUsingItem() && player.getUseItem().is(Breachable.BREACH_CHARGE_ITEM.get())) {
+                event.setCanceled(true);
+                if (event.getHand() == player.getUsedItemHand()) {
+                    lastPartialTick = event.getPartialTick();
+                    renderFirstPersonBreachCharge(
+                            player,
+                            player.getUseItem(),
+                            event.getPoseStack(),
+                            event.getMultiBufferSource(),
+                            event.getPackedLight(),
+                            event.getPartialTick()
+                    );
+                }
             }
         }
 
@@ -913,7 +1307,11 @@ public final class TacticalAnimationClient {
                     || player.getUseItem().is(Breachable.THERMITE_ITEM.get())
                     || player.getUseItem().is(Breachable.SIGNAL_HACKER_ITEM.get())
                     || player.getUseItem().is(Breachable.PULSE_SENSOR_ITEM.get())
-                    || player.getUseItem().is(Breachable.TACTICAL_SCANNER_ITEM.get()))) {
+                    || player.getUseItem().is(Breachable.TACTICAL_SCANNER_ITEM.get())
+                    || player.getUseItem().is(Breachable.REINFORCEMENT_ITEM.get())
+                    || player.getUseItem().is(Breachable.BARRICADE_ITEM.get())
+                    || player.getUseItem().is(Breachable.CASTLE_BARRICADE_ITEM.get())
+                    || player.getUseItem().is(Breachable.BREACH_CHARGE_ITEM.get()))) {
                 model.rightArmPose = HumanoidModel.ArmPose.CROSSBOW_HOLD;
                 model.leftArmPose = HumanoidModel.ArmPose.CROSSBOW_HOLD;
             }
@@ -924,9 +1322,310 @@ public final class TacticalAnimationClient {
             currentRenderingPlayer = null;
         }
 
+        /** Smoothly locks view onto the wall/doorframe while reinforcing or barricading, with physical impact jolts. */
+        @SubscribeEvent
+        public static void onComputeCameraAngles(ViewportEvent.ComputeCameraAngles event) {
+            Minecraft mc = Minecraft.getInstance();
+            LocalPlayer player = mc.player;
+            if (player == null) return;
+
+            DeployLockClientState.ActiveEntry lock = DeployLockClientState.get(player.getUUID());
+            if (lock == null) return;
+
+            float targetYaw = lock.frontFace.getOpposite().toYRot();
+            float p = lock.getProgress();
+            float targetPitch;
+            float joltPitch = 0.0F;
+            float joltRoll = 0.0F;
+
+            if (lock.mode == DeployLockPayload.MODE_REINFORCE) {
+                if (p < 0.50F) {
+                    // Look down at bottom of wall and follow upward as you pull the steel half-way up
+                    targetPitch = Mth.lerp(smoothStep(p / 0.50F), 20.0F, -2.0F);
+                    float heave = Math.abs(Mth.sin((p / 0.50F) * Mth.PI * 2.0F));
+                    joltPitch = -heave * 1.4F;
+                } else if (p < 0.92F) {
+                    // Focus on giant red lever & lean into the downward push
+                    float crank = smoothStep((p - 0.50F) / 0.42F);
+                    targetPitch = Mth.lerp(crank, -4.0F, 9.0F);
+                } else {
+                    targetPitch = 9.0F;
+                    float slam = Mth.sin(Mth.clamp((p - 0.92F) / 0.08F, 0.0F, 1.0F) * Mth.PI);
+                    joltPitch = slam * 2.8F;
+                    joltRoll = slam * 1.6F;
+                }
+            } else {
+                if (p < 0.52F) {
+                    // Look up at top of doorframe and follow downward as you pull the barricade down
+                    targetPitch = Mth.lerp(smoothStep(p / 0.52F), -16.0F, 12.0F);
+                } else {
+                    targetPitch = 4.0F;
+                    float strikeFloat = ((p - 0.52F) / 0.48F) * 3.0F;
+                    float sub = strikeFloat - (int) strikeFloat;
+                    if (sub >= 0.35F && sub <= 0.65F) {
+                        float hit = Mth.sin(((sub - 0.35F) / 0.30F) * Mth.PI);
+                        joltPitch = -hit * 2.1F;
+                        joltRoll = hit * 1.5F;
+                    }
+                }
+            }
+
+            float curYaw = event.getYaw();
+            float yawDiff = Mth.wrapDegrees(targetYaw - curYaw);
+            event.setYaw(curYaw + yawDiff * 0.45F + joltRoll * 0.35F);
+            event.setPitch(Mth.lerp(0.45F, event.getPitch(), targetPitch) + joltPitch);
+            event.setRoll(event.getRoll() + joltRoll);
+        }
+
+        /**
+         * Renders the FULL-SCALE 3D Steel Reinforcement Wall + Giant Red Lever and 3D Barricade
+         * FLUSH ON THE ACTUAL WALL / DOORFRAME in world space (100% Iris-shader-safe!).
+         */
+        @SubscribeEvent
+        public static void onRenderLevelStage(RenderLevelStageEvent event) {
+            if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) return;
+            var entries = DeployLockClientState.getAll();
+            if (entries.isEmpty()) return;
+
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level == null) return;
+
+            Vec3 camPos = event.getCamera().getPosition();
+            PoseStack ps = event.getPoseStack();
+            MultiBufferSource.BufferSource buffer = mc.renderBuffers().bufferSource();
+
+            ps.pushPose();
+            ps.translate(-camPos.x, -camPos.y, -camPos.z);
+            Matrix4f mat = ps.last().pose();
+            int light = net.minecraft.client.renderer.LightTexture.FULL_BRIGHT;
+
+            for (DeployLockClientState.ActiveEntry entry : entries) {
+                float p = entry.getProgress();
+                if (entry.mode == DeployLockPayload.MODE_REINFORCE) {
+                    R6DeployAnimHelper.renderWorldReinforcement(
+                            ps, buffer,
+                            entry.minX, entry.minY, entry.minZ,
+                            entry.maxX, entry.maxY, entry.maxZ,
+                            entry.frontFace, p
+                    );
+                    buffer.endBatch(net.minecraft.client.renderer.RenderType.entityCutoutNoCull(R6DeployAnimHelper.SOLID_TEX));
+                } else if (entry.mode == DeployLockPayload.MODE_BARRICADE_WOOD || entry.mode == DeployLockPayload.MODE_BARRICADE_CASTLE) {
+                    renderWorldBarricadeCurtain(buffer, mat, entry, p, light);
+                }
+            }
+
+            ps.popPose();
+        }
+
+        private static void renderWorldReinforcementWall(
+                MultiBufferSource.BufferSource buffer,
+                Matrix4f mat,
+                DeployLockClientState.ActiveEntry e,
+                float p,
+                int light
+        ) {
+            VertexConsumer vc = buffer.getBuffer(net.minecraft.client.renderer.RenderType.entityCutoutNoCull(ReinforcementModel.TEXTURE));
+
+            // 1. Height fraction: 0..50% pulled up from bottom by hand; 50..100% driven up by the giant red lever!
+            float wallFrac;
+            float leverAngleDeg;
+            if (p <= 0.50F) {
+                wallFrac = Mth.lerp(smoothStep(p / 0.50F), 0.08F, 0.50F);
+                leverAngleDeg = 0.0F;
+            } else if (p <= 0.58F) {
+                wallFrac = 0.50F;
+                leverAngleDeg = Mth.lerp(smoothStep((p - 0.50F) / 0.08F), 0.0F, 56.0F);
+            } else if (p <= 0.92F) {
+                float crank = smoothStep((p - 0.58F) / 0.34F);
+                wallFrac = Mth.lerp(crank, 0.50F, 1.00F);
+                leverAngleDeg = Mth.lerp(crank, 56.0F, 4.0F);
+            } else {
+                wallFrac = 1.00F;
+                leverAngleDeg = 0.0F;
+            }
+
+            double fullH = (e.maxY - e.minY + 1.0);
+            double topY = e.minY + fullH * wallFrac;
+            double botY = e.minY;
+
+            // Outward normal toward operator
+            Direction dir = e.frontFace;
+            float nx = dir.getStepX();
+            float nz = dir.getStepZ();
+            double proud = 0.032;
+
+            double x0 = e.minX + 0.01;
+            double x1 = e.maxX + 0.99;
+            double z0 = e.minZ + 0.01;
+            double z1 = e.maxZ + 0.99;
+            if (dir == Direction.NORTH) { z0 = z1 = e.minZ - proud; }
+            else if (dir == Direction.SOUTH) { z0 = z1 = e.maxZ + 1.0 + proud; }
+            else if (dir == Direction.WEST) { x0 = x1 = e.minX - proud; }
+            else if (dir == Direction.EAST) { x0 = x1 = e.maxX + 1.0 + proud; }
+
+            // Corrugated steel panel quad flush on the wall (u: [2..16]/64, v: [2..14]/32)
+            float u0 = 2.0F / 64.0F, u1 = 16.0F / 64.0F;
+            float v0 = 2.0F / 32.0F, v1 = 14.0F / 32.0F;
+            emitWallQuad(vc, mat, dir, x0, botY, z0, x1, topY, z1, u0, v0, u1, v1, nx, nz, light);
+
+            // Top steel edge rail along the rising top edge
+            float ru0 = 36.0F / 64.0F, ru1 = 38.0F / 64.0F;
+            float rv0 = 2.0F / 32.0F, rv1 = 14.0F / 32.0F;
+            emitWallQuad(vc, mat, dir, x0, Math.max(botY, topY - 0.12), z0 + nz * 0.015, x1, topY, z1 + nz * 0.015,
+                    ru0, rv0, ru1, rv1, nx, nz, light);
+
+            // 2. GIANT HORIZONTAL RED LEVER BAR + PIVOT ARMS (centered vertically on the steel wall)
+            double hingeY = e.minY + fullH * 0.48;
+            double leverReach = 0.05 + Math.sin(Math.toRadians(leverAngleDeg)) * 0.42;
+            double leverDrop = Math.sin(Math.toRadians(leverAngleDeg)) * 0.16;
+            double barHalfH = 0.085;
+            double barY0 = hingeY + leverDrop - barHalfH;
+            double barY1 = hingeY + leverDrop + barHalfH;
+
+            double lx0 = e.minX + 0.14;
+            double lx1 = e.maxX + 0.86;
+            double lz0 = e.minZ + 0.14;
+            double lz1 = e.maxZ + 0.86;
+            if (dir == Direction.NORTH) { lz0 = lz1 = e.minZ - proud - leverReach; }
+            else if (dir == Direction.SOUTH) { lz0 = lz1 = e.maxZ + 1.0 + proud + leverReach; }
+            else if (dir == Direction.WEST) { lx0 = lx1 = e.minX - proud - leverReach; }
+            else if (dir == Direction.EAST) { lx0 = lx1 = e.maxX + 1.0 + proud + leverReach; }
+
+            // Red steel crossbar front face (u: [2..14]/64, v: [18..20]/32)
+            emitWallQuad(vc, mat, dir, lx0, barY0, lz0, lx1, barY1, lz1,
+                    2.0F / 64.0F, 18.0F / 32.0F, 14.0F / 64.0F, 20.0F / 32.0F, nx, nz, light);
+
+            // Left & right steel pivot arms connecting the red lever back to the steel wall!
+            if (leverReach > 0.07) {
+                emitLeverArms(vc, mat, dir, e, hingeY, barY0, barY1, proud, leverReach, nx, nz, light);
+            }
+
+            buffer.endBatch(net.minecraft.client.renderer.RenderType.entityCutoutNoCull(ReinforcementModel.TEXTURE));
+        }
+
+        private static void emitLeverArms(
+                VertexConsumer vc, Matrix4f mat, Direction dir,
+                DeployLockClientState.ActiveEntry e,
+                double hingeY, double barY0, double barY1,
+                double proud, double reach, float nx, float nz, int light
+        ) {
+            float u0 = 36.0F / 64.0F, u1 = 38.0F / 64.0F;
+            float v0 = 2.0F / 32.0F, v1 = 14.0F / 32.0F;
+            double yA0 = hingeY - 0.06, yA1 = hingeY + 0.06;
+
+            if (dir == Direction.NORTH || dir == Direction.SOUTH) {
+                double zWall = (dir == Direction.NORTH) ? (e.minZ - proud) : (e.maxZ + 1.0 + proud);
+                double zBar = zWall + nz * reach;
+                for (double ax : new double[]{e.minX + 0.24, e.maxX + 0.76}) {
+                    vc.addVertex(mat, (float) ax, (float) yA0, (float) zWall).setColor(255, 255, 255, 255).setUv(u0, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(1, 0, 0);
+                    vc.addVertex(mat, (float) ax, (float) barY0, (float) zBar).setColor(255, 255, 255, 255).setUv(u1, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(1, 0, 0);
+                    vc.addVertex(mat, (float) ax, (float) barY1, (float) zBar).setColor(255, 255, 255, 255).setUv(u1, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(1, 0, 0);
+                    vc.addVertex(mat, (float) ax, (float) yA1, (float) zWall).setColor(255, 255, 255, 255).setUv(u0, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(1, 0, 0);
+                }
+            } else {
+                double xWall = (dir == Direction.WEST) ? (e.minX - proud) : (e.maxX + 1.0 + proud);
+                double xBar = xWall + nx * reach;
+                for (double az : new double[]{e.minZ + 0.24, e.maxZ + 0.76}) {
+                    vc.addVertex(mat, (float) xWall, (float) yA0, (float) az).setColor(255, 255, 255, 255).setUv(u0, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, 0, 1);
+                    vc.addVertex(mat, (float) xBar, (float) barY0, (float) az).setColor(255, 255, 255, 255).setUv(u1, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, 0, 1);
+                    vc.addVertex(mat, (float) xBar, (float) barY1, (float) az).setColor(255, 255, 255, 255).setUv(u1, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, 0, 1);
+                    vc.addVertex(mat, (float) xWall, (float) yA1, (float) az).setColor(255, 255, 255, 255).setUv(u0, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, 0, 1);
+                }
+            }
+        }
+
+        private static void renderWorldBarricadeCurtain(
+                MultiBufferSource.BufferSource buffer,
+                Matrix4f mat,
+                DeployLockClientState.ActiveEntry e,
+                float p,
+                int light
+        ) {
+            boolean castle = (e.mode == DeployLockPayload.MODE_BARRICADE_CASTLE);
+            ResourceLocation tex = castle ? BarricadeModel.CASTLE_TEXTURE : BarricadeModel.WOOD_TEXTURE;
+            VertexConsumer vc = buffer.getBuffer(net.minecraft.client.renderer.RenderType.entityCutoutNoCull(tex));
+
+            // 0..52%: pull curtain DOWN from top of doorframe to floor; 52..100%: 3 R6 slams into frame!
+            float pullFrac = (p <= 0.52F) ? Mth.lerp(smoothStep(p / 0.52F), 0.12F, 1.00F) : 1.00F;
+            float slamJolt = 0.0F;
+            if (p > 0.52F) {
+                float strikeFloat = ((p - 0.52F) / 0.48F) * 3.0F;
+                float sub = strikeFloat - (int) strikeFloat;
+                if (sub >= 0.35F && sub <= 0.65F) {
+                    slamJolt = Mth.sin(((sub - 0.35F) / 0.30F) * Mth.PI) * 0.032F;
+                }
+            }
+
+            double fullH = (e.maxY - e.minY + 1.0);
+            double topY = e.maxY + 1.0;
+            double botY = topY - fullH * pullFrac;
+
+            Direction dir = e.frontFace;
+            float nx = dir.getStepX();
+            float nz = dir.getStepZ();
+            // Centered in the doorway opening, slightly proud toward the operator so it overlays cleanly
+            double planeOffset = 0.46 - slamJolt;
+
+            double x0 = e.minX + 0.01;
+            double x1 = e.maxX + 0.99;
+            double z0 = e.minZ + 0.01;
+            double z1 = e.maxZ + 0.99;
+            if (dir == Direction.NORTH) { z0 = z1 = e.minZ + (1.0 - planeOffset); }
+            else if (dir == Direction.SOUTH) { z0 = z1 = e.minZ + planeOffset; }
+            else if (dir == Direction.WEST) { x0 = x1 = e.minX + (1.0 - planeOffset); }
+            else if (dir == Direction.EAST) { x0 = x1 = e.minX + planeOffset; }
+
+            // Upper half + lower half yellow-X wood / Castle Kevlar UV
+            float u0 = 2.0F / 64.0F, u1 = 16.0F / 64.0F;
+            if (pullFrac <= 0.52F) {
+                emitWallQuad(vc, mat, dir, x0, botY, z0, x1, topY, z1,
+                        u0, 2.0F / 32.0F, u1, 8.0F / 32.0F, nx, nz, light);
+            } else {
+                double midY = topY - fullH * 0.50;
+                emitWallQuad(vc, mat, dir, x0, midY, z0, x1, topY, z1,
+                        u0, 2.0F / 32.0F, u1, 8.0F / 32.0F, nx, nz, light);
+                emitWallQuad(vc, mat, dir, x0, botY, z0, x1, midY, z1,
+                        u0, 12.0F / 32.0F, u1, 18.0F / 32.0F, nx, nz, light);
+            }
+
+            buffer.endBatch(net.minecraft.client.renderer.RenderType.entityCutoutNoCull(tex));
+        }
+
+        private static void emitWallQuad(
+                VertexConsumer vc, Matrix4f mat, Direction dir,
+                double x0, double y0, double z0,
+                double x1, double y1, double z1,
+                float u0, float v0, float u1, float v1,
+                float nx, float nz, int light
+        ) {
+            if (dir == Direction.NORTH) {
+                vc.addVertex(mat, (float) x1, (float) y0, (float) z0).setColor(255, 255, 255, 255).setUv(u0, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+                vc.addVertex(mat, (float) x0, (float) y0, (float) z0).setColor(255, 255, 255, 255).setUv(u1, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+                vc.addVertex(mat, (float) x0, (float) y1, (float) z0).setColor(255, 255, 255, 255).setUv(u1, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+                vc.addVertex(mat, (float) x1, (float) y1, (float) z0).setColor(255, 255, 255, 255).setUv(u0, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+            } else if (dir == Direction.SOUTH) {
+                vc.addVertex(mat, (float) x0, (float) y0, (float) z0).setColor(255, 255, 255, 255).setUv(u0, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+                vc.addVertex(mat, (float) x1, (float) y0, (float) z0).setColor(255, 255, 255, 255).setUv(u1, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+                vc.addVertex(mat, (float) x1, (float) y1, (float) z0).setColor(255, 255, 255, 255).setUv(u1, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+                vc.addVertex(mat, (float) x0, (float) y1, (float) z0).setColor(255, 255, 255, 255).setUv(u0, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+            } else if (dir == Direction.WEST) {
+                vc.addVertex(mat, (float) x0, (float) y0, (float) z0).setColor(255, 255, 255, 255).setUv(u0, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+                vc.addVertex(mat, (float) x0, (float) y0, (float) z1).setColor(255, 255, 255, 255).setUv(u1, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+                vc.addVertex(mat, (float) x0, (float) y1, (float) z1).setColor(255, 255, 255, 255).setUv(u1, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+                vc.addVertex(mat, (float) x0, (float) y1, (float) z0).setColor(255, 255, 255, 255).setUv(u0, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+            } else if (dir == Direction.EAST) {
+                vc.addVertex(mat, (float) x0, (float) y0, (float) z1).setColor(255, 255, 255, 255).setUv(u0, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+                vc.addVertex(mat, (float) x0, (float) y0, (float) z0).setColor(255, 255, 255, 255).setUv(u1, v1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+                vc.addVertex(mat, (float) x0, (float) y1, (float) z0).setColor(255, 255, 255, 255).setUv(u1, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+                vc.addVertex(mat, (float) x0, (float) y1, (float) z1).setColor(255, 255, 255, 255).setUv(u0, v0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, 0, nz);
+            }
+        }
+
+
         @SubscribeEvent
         public static void onClientLogout(ClientPlayerNetworkEvent.LoggingOut event) {
             DronePilotsClientState.clear();
+            DeployLockClientState.clear();
             currentRenderingPlayer = null;
             detonatorAnimStartMs = 0L;
             hackerSentAnimStartMs = 0L;
@@ -934,6 +1633,9 @@ public final class TacticalAnimationClient {
             activeHackerScreenFrame = -1;
             pulseOpenOverride = -1.0F;
             scannerActiveRender = false;
+            reinforceLockOverride = -1.0F;
+            barricadeUnrollOverride = -1.0F;
+            breachChargeFoldOverride = -1.0F;
         }
     }
 }

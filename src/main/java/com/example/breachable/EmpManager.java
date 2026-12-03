@@ -38,7 +38,11 @@ public final class EmpManager {
                 + ClusterChargeManager.onEmpPulse(level, center, radius)
                 + GasManager.onEmpPulse(level, center, radius)
                 + SilentStepManager.onEmpPulse(level, center, radius, disableTicks)
-                + FootprintManager.onEmpPulse(level, center, radius, disableTicks);
+                + FootprintManager.onEmpPulse(level, center, radius, disableTicks)
+                + SuryaGateManager.onEmpPulse(level, center, radius, disableTicks)
+                + DenariManager.onEmpPulse(level, center, radius, disableTicks)
+                + SiphonManager.onEmpPulse(level, center, radius, disableTicks)
+                + AceSelmaManager.onEmpPulse(level, center, radius);
 
         int affectedDrones = 0;
         if (BreachConfig.EMP_AFFECT_DRONES.get()) {

@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "section=bottom": { "model": "breachable:block/reinforced_wall_bottom" },
+    "section=middle": { "model": "breachable:block/reinforced_wall_middle" },
+    "section=top":    { "model": "breachable:block/reinforced_wall_top" }
+  }
+}

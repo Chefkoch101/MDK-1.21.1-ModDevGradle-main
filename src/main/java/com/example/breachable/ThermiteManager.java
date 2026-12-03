@@ -903,6 +903,9 @@ public final class ThermiteManager {
         onExplosion(level, blastCenter, 2.5f);
         RazorWireManager.onExplosion(level, blastCenter, 3.2f);
         ShieldManager.onExplosion(level, blastCenter, 3.2f, thermitePen);
+        DenariManager.onExplosion(level, blastCenter, 3.4f);
+        SiphonManager.onExplosion(level, blastCenter, 3.4f);
+        AceSelmaManager.onExplosion(level, blastCenter, 3.4f);
 
         level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, blastCenter.x, blastCenter.y, blastCenter.z, 1, 0, 0, 0, 0);
         level.sendParticles(ParticleTypes.LAVA, blastCenter.x, blastCenter.y, blastCenter.z, 24, 0.8, 0.8, 0.8, 0.25);

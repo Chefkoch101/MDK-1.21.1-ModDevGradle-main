@@ -960,6 +960,127 @@ public final class ChiselCompat {
         }
     }
 
+
+    /**
+     * Schneidet für den Schweißbrenner (Maverick) ein präzises C&B-Loch in normale Wände,
+     * Barrikaden und verstärkte Wände (inkl. ReinforcementBlock), ohne ganze Blöcke zu löschen.
+     */
+    public static boolean carveTorchBeam(
+            ServerLevel level,
+            Vec3 entry,
+            Vec3 dir,
+            double radiusBits,
+            double depthBits,
+            boolean allowReinforced,
+            boolean allowBarricade,
+            boolean allowCastle,
+            @Nullable Entity owner
+    ) {
+        double rWorld = Mth.clamp(radiusBits, 1.0, 10.0) / 16.0;
+        double depthWorld = Mth.clamp(depthBits, 1.0, 18.0) / 16.0;
+        Vec3 normDir = dir.lengthSqr() > 1e-6 ? dir.normalize() : new Vec3(0, 0, 1);
+        Vec3 exit = entry.add(normDir.scale(depthWorld));
+
+        int minX = Mth.floor(Math.min(entry.x, exit.x) - rWorld);
+        int minY = Mth.floor(Math.min(entry.y, exit.y) - rWorld);
+        int minZ = Mth.floor(Math.min(entry.z, exit.z) - rWorld);
+        int maxX = Mth.floor(Math.max(entry.x, exit.x) + rWorld);
+        int maxY = Mth.floor(Math.max(entry.y, exit.y) + rWorld);
+        int maxZ = Mth.floor(Math.max(entry.z, exit.z) + rWorld);
+
+        IMutatorFactory factory = IChiselsAndBitsAPI.getInstance().getMutatorFactory();
+        BarricadeData barricadeData = BarricadeData.get(level);
+        ReinforcementData reinforcementData = ReinforcementData.get(level);
+        FoamData foamData = FoamData.get(level);
+        double rSq = rWorld * rWorld;
+        boolean carvedAny = false;
+        Set<Integer> affectedBarricades = new HashSet<>();
+
+        for (int bx = minX; bx <= maxX; bx++) {
+            for (int by = minY; by <= maxY; by++) {
+                for (int bz = minZ; bz <= maxZ; bz++) {
+                    BlockPos pos = new BlockPos(bx, by, bz);
+                    BlockState state = level.getBlockState(pos);
+                    if (state.isAir() || state.getDestroySpeed(level, pos) < 0f) continue;
+
+                    if (MiraData.get(level).isMiraBlock(pos) || ShieldData.get(level).isShieldBlock(pos)) continue;
+
+                    BarricadeData.BarricadeGroup barGroup = barricadeData.getAt(pos);
+                    boolean isBarricade = barGroup != null;
+                    if (isBarricade) {
+                        if (barGroup.armored() && !allowCastle) continue;
+                        if (!barGroup.armored() && !allowBarricade) continue;
+                    }
+
+                    boolean isReinforced = ReinforcementManager.isValidReinforcedBlock(level, pos);
+                    if (isReinforced && !allowReinforced) continue;
+
+                    boolean isChiseled = isChiseledBlock(state);
+                    if (!isChiseled && !state.isCollisionShapeFullBlock(level, pos)) continue;
+
+                    ResetData.recordOriginal(level, pos);
+                    IWorldAreaMutator mutator = factory.in(level, pos);
+                    boolean blockModified = false;
+
+                    try (var ignored = mutator.batch()) {
+                        for (int ix = 0; ix < 16; ix++) {
+                            double wx = bx + (ix + 0.5) / 16.0;
+                            if (wx < Math.min(entry.x, exit.x) - rWorld || wx > Math.max(entry.x, exit.x) + rWorld) continue;
+
+                            for (int iy = 0; iy < 16; iy++) {
+                                double wy = by + (iy + 0.5) / 16.0;
+                                if (wy < Math.min(entry.y, exit.y) - rWorld || wy > Math.max(entry.y, exit.y) + rWorld) continue;
+
+                                for (int iz = 0; iz < 16; iz++) {
+                                    double wz = bz + (iz + 0.5) / 16.0;
+                                    if (wz < Math.min(entry.z, exit.z) - rWorld || wz > Math.max(entry.z, exit.z) + rWorld) continue;
+
+                                    Vec3 bitWorld = new Vec3(wx, wy, wz);
+                                    Vec3 ap = bitWorld.subtract(entry);
+                                    double t = Mth.clamp(ap.dot(normDir), 0.0, depthWorld);
+                                    Vec3 closest = entry.add(normDir.scale(t));
+
+                                    if (bitWorld.distanceToSqr(closest) <= rSq) {
+                                        Vec3 localBit = new Vec3((ix + 0.5) / 16.0, (iy + 0.5) / 16.0, (iz + 0.5) / 16.0);
+                                        if (isChiseled) {
+                                            Optional<IStateEntryInfo> existing = mutator.getInAreaTarget(localBit);
+                                            if (existing.isEmpty() || existing.get().getBlockInformation().isAir()) continue;
+                                        }
+                                        mutator.clearInAreaTarget(localBit);
+                                        blockModified = true;
+                                        carvedAny = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (blockModified) {
+                        if (isBarricade) affectedBarricades.add(barGroup.id());
+                        double threshold = BreachConfig.COLLAPSE_THRESHOLD.get();
+                        long remaining = mutator.stream()
+                                .filter(info -> !info.getBlockInformation().isAir())
+                                .count();
+                        int maxBits = isBarricade ? BARRICADE_BITS_PER_BLOCK : BITS_PER_BLOCK;
+                        if (remaining == 0 || (threshold > 0.0 && remaining < maxBits * threshold)) {
+                            if (isBarricade) barricadeData.removeBlock(pos);
+                            if (isReinforced) reinforcementData.removeBlock(pos);
+                            boolean isFoam = foamData.isFoamBlock(pos);
+                            if (isFoam) foamData.removeFoamBlock(pos);
+                            boolean noDrop = isBarricade || isReinforced || isFoam;
+                            level.destroyBlock(pos, !noDrop && BreachConfig.DROP_BLOCKS.get(), owner);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!affectedBarricades.isEmpty()) {
+            checkBarricadeCollapse(level, affectedBarricades);
+        }
+        return carvedAny;
+    }
+
     /** Clean circular breach for the Impact Breach Grenade (rotation holes in soft walls/floors). */
     public static void applyImpactBreach(
             ServerLevel level,
@@ -1420,7 +1541,7 @@ public final class ChiselCompat {
         if (ReinforcementManager.isValidReinforcedBlock(level, pos)) {
             return new ResolvedBlock(
                     ReinforcementManager.getReinforcementSpec(),
-                    Blocks.IRON_BLOCK.defaultBlockState(),
+                    ReinforcementBlock.isReinforced(state) ? state : Blocks.IRON_BLOCK.defaultBlockState(),
                     false, false, true, false, false, false, false
             );
         }

@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:block/cube_all",
+  "textures": {
+    "all": "breachable:block/reinforced_wall_top"
+  }
+}

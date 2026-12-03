@@ -61,6 +61,9 @@ public final class ImpactGrenadeManager {
             RazorWireManager.onExplosion(level, center, gadgetRadius);
             EntryTrapManager.onExplosion(level, center, gadgetRadius);
             ShieldManager.onExplosion(level, center, gadgetRadius, pen);
+            DenariManager.onExplosion(level, center, gadgetRadius);
+            SiphonManager.onExplosion(level, center, gadgetRadius);
+            AceSelmaManager.onExplosion(level, center, gadgetRadius);
         }
 
         // Carve a clean rotation hole through soft walls, vertical-play floors, and foam

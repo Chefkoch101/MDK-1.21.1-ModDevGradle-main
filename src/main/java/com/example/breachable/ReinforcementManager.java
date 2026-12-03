@@ -6,7 +6,12 @@ import net.minecraft.core.particles.BlockParticleOption;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
@@ -18,6 +23,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.jetbrains.annotations.Nullable;
@@ -29,12 +35,70 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
 public final class ReinforcementManager {
     private static final int SLAT_HEIGHT_BITS = 4;
     private static final List<ActiveDeployment> ACTIVE_DEPLOYMENTS = new ArrayList<>();
+    private static final Map<UUID, ChanneledDeployment> CHANNELED_DEPLOYMENTS = new HashMap<>();
+
+    private static final class ChanneledDeployment {
+        final ResourceKey<Level> dimension;
+        final int groupId;
+        final BlockPos anchorPos;
+        final WallPanel panel;
+        final Map<BlockPos, BlockState> originalStates;
+        final boolean chiselMode;
+        final int totalSlats;
+        final int minX, minY, minZ, maxX, maxY, maxZ;
+        final Vec3 lockedStandPos;
+        final float lockedYaw;
+        int currentSlat = 0;
+
+        ChanneledDeployment(
+                ResourceKey<Level> dimension,
+                int groupId,
+                BlockPos anchorPos,
+                WallPanel panel,
+                Map<BlockPos, BlockState> originalStates,
+                boolean chiselMode,
+                Vec3 lockedStandPos,
+                float lockedYaw
+        ) {
+            this.dimension = dimension;
+            this.groupId = groupId;
+            this.anchorPos = anchorPos.immutable();
+            this.panel = panel;
+            this.originalStates = originalStates;
+            this.chiselMode = chiselMode;
+            this.lockedStandPos = lockedStandPos;
+            this.lockedYaw = lockedYaw;
+            int heightBlocks = panel.maxY - panel.minY + 1;
+            this.totalSlats = chiselMode ? heightBlocks * (16 / SLAT_HEIGHT_BITS) : heightBlocks;
+
+            int x0 = Integer.MAX_VALUE, y0 = Integer.MAX_VALUE, z0 = Integer.MAX_VALUE;
+            int x1 = Integer.MIN_VALUE, y1 = Integer.MIN_VALUE, z1 = Integer.MIN_VALUE;
+            for (BlockPos p : panel.blocks) {
+                if (p.getX() < x0) x0 = p.getX();
+                if (p.getY() < y0) y0 = p.getY();
+                if (p.getZ() < z0) z0 = p.getZ();
+                if (p.getX() > x1) x1 = p.getX();
+                if (p.getY() > y1) y1 = p.getY();
+                if (p.getZ() > z1) z1 = p.getZ();
+            }
+            this.minX = x0; this.minY = y0; this.minZ = z0;
+            this.maxX = x1; this.maxY = y1; this.maxZ = z1;
+        }
+
+        DeployLockPayload toPayload(UUID playerUuid, boolean active, int elapsed, int total) {
+            return new DeployLockPayload(
+                    playerUuid, active, DeployLockPayload.MODE_REINFORCE, panel.frontFace,
+                    minX, minY, minZ, maxX, maxY, maxZ, elapsed, total
+            );
+        }
+    }
     private record ClientArmorCacheEntry(boolean armored, boolean placedGadget, long expiresMs) {}
     private static final Map<Long, ClientArmorCacheEntry> CLIENT_ARMOR_CACHE = new ConcurrentHashMap<>();
 
@@ -80,10 +144,14 @@ public final class ReinforcementManager {
      * Verifies a block is still reinforced; prunes stale entries if it was manually broken or replaced.
      */
     public static boolean isValidReinforcedBlock(ServerLevel level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        if (ReinforcementBlock.isReinforced(state)) {
+            return true;
+        }
+
         ReinforcementData data = ReinforcementData.get(level);
         if (!data.isReinforced(pos)) return false;
 
-        BlockState state = level.getBlockState(pos);
         boolean isChiseled = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace().equals("chiselsandbits");
         if (isChiseled || state.is(Blocks.IRON_BLOCK)) {
             return true;
@@ -92,6 +160,226 @@ public final class ReinforcementManager {
         // Prune stale entry immediately
         data.removeBlock(pos);
         return false;
+    }
+
+    /** Starts a Siege-style hold-to-deploy reinforcement whose steel slats rise live behind the player's hands. */
+    public static boolean beginChannelDeployment(
+            ServerLevel level,
+            ServerPlayer player,
+            BlockPos clickedPos,
+            Direction clickedFace
+    ) {
+        if (!clickedFace.getAxis().isHorizontal()) return false;
+        cancelChannelDeployment(level, player, false);
+
+        WallPanel panel = scanWallPanel(level, clickedPos, clickedFace);
+        if (panel == null) return false;
+
+        BlockHealthData healthData = BlockHealthData.get(level);
+        Map<BlockPos, BlockState> originalStates = new HashMap<>();
+        for (BlockPos p : panel.blocks) {
+            healthData.remove(p);
+            level.destroyBlockProgress(p.hashCode(), p, -1);
+            originalStates.put(p, level.getBlockState(p));
+        }
+
+        ReinforcementData data = ReinforcementData.get(level);
+        ReinforcementData.ReinforcementGroup group = data.registerReinforcement(originalStates, clickedFace);
+
+        boolean chiselMode = false;
+        Vec3 standPos = computeWallStandPosition(level, player, panel.blocks, panel.frontFace, 0.84);
+        float lockYaw = panel.frontFace.getOpposite().toYRot();
+
+        ChanneledDeployment dep = new ChanneledDeployment(
+                level.dimension(), group.id(), clickedPos, panel, originalStates, chiselMode, standPos, lockYaw
+        );
+        CHANNELED_DEPLOYMENTS.put(player.getUUID(), dep);
+
+        // Snap & lock player right in front of the wall facing straight into it!
+        player.teleportTo(level, standPos.x, standPos.y, standPos.z, lockYaw, 4.0F);
+        player.setDeltaMovement(Vec3.ZERO);
+        DeployLockPayload.broadcast(level, dep.toPayload(player.getUUID(), true, 0, ReinforcementItem.DEPLOY_DURATION_TICKS));
+
+        level.playSound(null, clickedPos, SoundEvents.IRON_DOOR_CLOSE, SoundSource.BLOCKS, 0.9f, 0.68f);
+        return true;
+    }
+
+    public static void onChannelTick(ServerLevel level, ServerPlayer player, int elapsed, int total) {
+        ChanneledDeployment dep = CHANNELED_DEPLOYMENTS.get(player.getUUID());
+        if (dep == null || !dep.dimension.equals(level.dimension())) {
+            player.stopUsingItem();
+            return;
+        }
+
+        if (ReinforcementData.get(level).getById(dep.groupId) == null
+                || player.position().distanceTo(dep.lockedStandPos) > 2.25) {
+            cancelChannelDeployment(level, player, true);
+            player.stopUsingItem();
+            return;
+        }
+
+        // Keep player locked right against the wall while reinforcing
+        if (player.position().distanceToSqr(dep.lockedStandPos) > 0.015) {
+            player.teleportTo(level, dep.lockedStandPos.x, dep.lockedStandPos.y, dep.lockedStandPos.z, dep.lockedYaw, player.getXRot());
+        }
+        player.setDeltaMovement(Vec3.ZERO);
+        player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 6, 5, false, false, false));
+        player.displayClientMessage(buildProgressBar(Component.translatable("bar.breachable.reinforcing"), elapsed, total), true);
+
+        if (elapsed % 4 == 0) {
+            DeployLockPayload.broadcast(level, dep.toPayload(player.getUUID(), true, elapsed, total));
+        }
+
+        // Phase 1 (0%..50%): Pull steel slats up from bottom to halfway by hand!
+        // Phase 2 (50%..92%): Crank the giant red lever to drive the upper half all the way to the ceiling!
+        float p = elapsed / (float) Math.max(1, total);
+        float wallFrac;
+        if (p <= 0.50F) {
+            wallFrac = (p / 0.50F) * 0.50F;
+        } else if (p <= 0.58F) {
+            wallFrac = 0.50F; // Hands grabbing the giant red lever bar!
+        } else {
+            float leverPush = Math.min(1.0F, (p - 0.58F) / 0.34F);
+            wallFrac = 0.50F + leverPush * 0.50F;
+        }
+
+        int desiredSlats = Math.min(dep.totalSlats, Math.round(wallFrac * dep.totalSlats));
+        while (dep.currentSlat < desiredSlats) {
+            buildChannelSlat(level, dep);
+            dep.currentSlat++;
+        }
+
+        // Phase 2 audio & spark cues: grabbing giant red lever at 52%, slamming lock at 92%!
+        int grabTick = Math.round(total * 0.52F);
+        int slamTick = Math.round(total * 0.92F);
+        if (elapsed == grabTick) {
+            level.playSound(null, dep.anchorPos, SoundEvents.IRON_TRAPDOOR_CLOSE, SoundSource.BLOCKS, 0.95f, 0.66f);
+        } else if (elapsed == slamTick) {
+            level.playSound(null, dep.anchorPos, SoundEvents.ANVIL_LAND, SoundSource.BLOCKS, 0.85f, 1.05f);
+            for (BlockPos pos : dep.panel.blocks) {
+                level.sendParticles(ParticleTypes.ELECTRIC_SPARK, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, 4, 0.28, 0.28, 0.28, 0.14);
+            }
+        }
+    }
+
+    public static boolean completeChannelDeployment(ServerLevel level, ServerPlayer player, ItemStack stack) {
+        ChanneledDeployment dep = CHANNELED_DEPLOYMENTS.remove(player.getUUID());
+        DeployLockPayload.broadcast(level, DeployLockPayload.inactive(player.getUUID()));
+        if (dep == null || !dep.dimension.equals(level.dimension())) return false;
+
+        if (ReinforcementData.get(level).getById(dep.groupId) == null) return false;
+
+        while (dep.currentSlat < dep.totalSlats) {
+            buildChannelSlat(level, dep);
+            dep.currentSlat++;
+        }
+
+        if (!player.getAbilities().instabuild) {
+            stack.shrink(1);
+        }
+
+        BlockPos sample = dep.panel.blocks.iterator().next();
+        level.playSound(null, sample, SoundEvents.ANVIL_PLACE, SoundSource.BLOCKS, 0.95f, 0.92f);
+        return true;
+    }
+
+    public static void cancelChannelDeployment(ServerLevel level, ServerPlayer player, boolean showMessage) {
+        ChanneledDeployment dep = CHANNELED_DEPLOYMENTS.remove(player.getUUID());
+        DeployLockPayload.broadcast(level, DeployLockPayload.inactive(player.getUUID()));
+        if (dep == null) return;
+
+        ServerLevel depLevel = level.getServer().getLevel(dep.dimension);
+        if (depLevel != null) {
+            ReinforcementData.get(depLevel).removeGroup(dep.groupId);
+            BlockHealthData healthData = BlockHealthData.get(depLevel);
+            for (Map.Entry<BlockPos, BlockState> entry : dep.originalStates.entrySet()) {
+                healthData.remove(entry.getKey());
+                depLevel.setBlock(entry.getKey(), entry.getValue(), 3);
+            }
+            depLevel.playSound(null, dep.anchorPos, SoundEvents.IRON_TRAPDOOR_OPEN, SoundSource.BLOCKS, 0.7f, 0.75f);
+        }
+        if (showMessage) {
+            player.displayClientMessage(Component.translatable("msg.breachable.reinforcement_cancelled"), true);
+        }
+    }
+
+    public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            cancelChannelDeployment(player.serverLevel(), player, false);
+        }
+    }
+
+    private static void buildChannelSlat(ServerLevel level, ChanneledDeployment dep) {
+        ActiveDeployment proxy = new ActiveDeployment(dep.dimension, dep.groupId, dep.panel, dep.chiselMode);
+        proxy.currentSlat = dep.currentSlat;
+        if (dep.chiselMode) {
+            buildChiselStrip(level, proxy);
+        } else {
+            buildFullBlockRow(level, proxy);
+        }
+    }
+
+    private static Component buildProgressBar(Component label, int elapsed, int total) {
+        int bars = 14;
+        int filled = Math.max(0, Math.min(bars, Math.round((elapsed / (float) Math.max(1, total)) * bars)));
+        StringBuilder sb = new StringBuilder(" §7[§b");
+        for (int i = 0; i < bars; i++) {
+            if (i == filled) sb.append("§8");
+            sb.append("|");
+        }
+        int pct = Math.min(100, Math.round((elapsed / (float) Math.max(1, total)) * 100.0F));
+        sb.append("§7] §f").append(pct).append("%");
+        return label.copy().append(Component.literal(sb.toString()));
+    }
+
+    /** Finds a safe, collision-free standing spot centered right in front of a wall/doorframe. */
+    static Vec3 computeWallStandPosition(
+            ServerLevel level,
+            ServerPlayer player,
+            Set<BlockPos> blocks,
+            Direction frontFace,
+            double idealOffsetFromFace
+    ) {
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        for (BlockPos p : blocks) {
+            if (p.getX() < minX) minX = p.getX();
+            if (p.getY() < minY) minY = p.getY();
+            if (p.getZ() < minZ) minZ = p.getZ();
+            if (p.getX() > maxX) maxX = p.getX();
+            if (p.getY() > maxY) maxY = p.getY();
+            if (p.getZ() > maxZ) maxZ = p.getZ();
+        }
+
+        double cx = (minX + maxX + 1.0) * 0.5;
+        double cz = (minZ + maxZ + 1.0) * 0.5;
+        double faceX = switch (frontFace) {
+            case WEST -> minX;
+            case EAST -> maxX + 1.0;
+            default -> cx;
+        };
+        double faceZ = switch (frontFace) {
+            case NORTH -> minZ;
+            case SOUTH -> maxZ + 1.0;
+            default -> cz;
+        };
+
+        // Prefer floor level at minY if it's close to player's Y and has solid ground; otherwise keep player's Y
+        double candidateY = (Math.abs(player.getY() - minY) <= 1.25) ? minY : player.getY();
+        double nx = frontFace.getStepX();
+        double nz = frontFace.getStepZ();
+
+        for (double dist : new double[]{idealOffsetFromFace, idealOffsetFromFace + 0.30, 0.65}) {
+            double sx = faceX + nx * dist;
+            double sz = faceZ + nz * dist;
+            BlockPos feet = BlockPos.containing(sx, candidateY + 0.05, sz);
+            BlockPos head = feet.above();
+            if (level.getBlockState(feet).getCollisionShape(level, feet).isEmpty()
+                    && level.getBlockState(head).getCollisionShape(level, head).isEmpty()) {
+                return new Vec3(sx, candidateY, sz);
+            }
+        }
+        return player.position();
     }
 
     public static boolean tryStartDeployment(
@@ -117,7 +405,7 @@ public final class ReinforcementManager {
         ReinforcementData data = ReinforcementData.get(level);
         ReinforcementData.ReinforcementGroup group = data.registerReinforcement(originalStates, clickedFace);
 
-        boolean chiselMode = BreachConfig.ENABLE_CHISEL_HOLES.get() && ModList.get().isLoaded("chiselsandbits");
+        boolean chiselMode = false;
         ACTIVE_DEPLOYMENTS.add(new ActiveDeployment(level.dimension(), group.id(), panel, chiselMode));
 
         if (!player.getAbilities().instabuild) {
@@ -215,12 +503,32 @@ public final class ReinforcementManager {
     private static void buildFullBlockRow(ServerLevel level, ActiveDeployment dep) {
         WallPanel panel = dep.panel;
         int blockY = panel.minY + dep.currentSlat;
+        ReinforcementBlock.Section section;
+        if (blockY == panel.minY) {
+            section = ReinforcementBlock.Section.BOTTOM;
+        } else if (blockY == panel.maxY) {
+            section = ReinforcementBlock.Section.TOP;
+        } else {
+            section = ReinforcementBlock.Section.MIDDLE;
+        }
+
+        BlockState reinforcedState = Breachable.REINFORCED_WALL_BLOCK.get().defaultBlockState()
+                .setValue(ReinforcementBlock.FACING, panel.frontFace)
+                .setValue(ReinforcementBlock.SECTION, section)
+                .setValue(ReinforcementBlock.ELECTRIFIED, false);
+
         for (BlockPos pos : panel.blocks) {
             if (pos.getY() != blockY) continue;
-            level.setBlock(pos, Blocks.IRON_BLOCK.defaultBlockState(), 3);
+            level.setBlock(pos, reinforcedState, 3);
+            level.sendParticles(
+                    ParticleTypes.ELECTRIC_SPARK,
+                    pos.getX() + 0.5, blockY + 0.9, pos.getZ() + 0.5,
+                    4, 0.3, 0.05, 0.3, 0.12
+            );
         }
         BlockPos sample = panel.blocks.iterator().next();
-        level.playSound(null, new BlockPos(sample.getX(), blockY, sample.getZ()), SoundEvents.ANVIL_PLACE, SoundSource.BLOCKS, 0.7f, 1.0f);
+        float pitch = 0.78f + (dep.currentSlat / (float) Math.max(1, dep.totalSlats)) * 0.28f;
+        level.playSound(null, new BlockPos(sample.getX(), blockY, sample.getZ()), SoundEvents.ANVIL_PLACE, SoundSource.BLOCKS, 0.75f, pitch);
     }
 
     /** Shift+Right-Click teardown restores the original underlying wall block. */
@@ -318,7 +626,8 @@ public final class ReinforcementManager {
     }
 
     public static boolean isClientArmoredBlock(Level level, BlockPos pos, BlockState state) {
-        if (state.is(Blocks.IRON_BLOCK) || state.is(Blocks.OBSIDIAN)
+        if (ReinforcementBlock.isReinforced(state)
+                || state.is(Blocks.IRON_BLOCK) || state.is(Blocks.OBSIDIAN)
                 || state.is(Blocks.REINFORCED_DEEPSLATE) || state.is(Blocks.NETHERITE_BLOCK)) {
             return true;
         }

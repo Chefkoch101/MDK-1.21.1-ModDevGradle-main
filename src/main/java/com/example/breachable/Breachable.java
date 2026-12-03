@@ -65,6 +65,9 @@ public class Breachable {
                     .isSuffocating((s, l, p) -> false))
     );
 
+    public static final DeferredBlock<ReinforcementBlock> REINFORCED_WALL_BLOCK =
+            BLOCKS.register("reinforced_wall", ReinforcementBlock::new);
+
     public static final DeferredHolder<EntityType<?>, EntityType<EmpGrenadeEntity>> EMP_GRENADE_ENTITY =
             ENTITIES.register("emp_grenade", () ->
                     EntityType.Builder.<EmpGrenadeEntity>of(EmpGrenadeEntity::new, MobCategory.MISC)
@@ -137,6 +140,33 @@ public class Breachable {
                             .clientTrackingRange(8)
                             .updateInterval(4)
                             .build("gas_canister")
+            );
+
+    public static final DeferredHolder<EntityType<?>, EntityType<DenariConnectorEntity>> DENARI_CONNECTOR_ENTITY =
+            ENTITIES.register("denari_connector", () ->
+                    EntityType.Builder.<DenariConnectorEntity>of(DenariConnectorEntity::new, MobCategory.MISC)
+                            .sized(0.28F, 0.28F)
+                            .clientTrackingRange(64)
+                            .updateInterval(2)
+                            .build("denari_connector")
+            );
+
+    public static final DeferredHolder<EntityType<?>, EntityType<SiphonDisruptorEntity>> SIPHON_DISRUPTOR_ENTITY =
+            ENTITIES.register("siphon_disruptor", () ->
+                    EntityType.Builder.<SiphonDisruptorEntity>of(SiphonDisruptorEntity::new, MobCategory.MISC)
+                            .sized(0.55F, 0.72F)
+                            .clientTrackingRange(64)
+                            .updateInterval(4)
+                            .build("siphon_disruptor")
+            );
+
+    public static final DeferredHolder<EntityType<?>, EntityType<SelmaBreacherEntity>> SELMA_BREACHER_ENTITY =
+            ENTITIES.register("selma_breacher", () ->
+                    EntityType.Builder.<SelmaBreacherEntity>of(SelmaBreacherEntity::new, MobCategory.MISC)
+                            .sized(0.32F, 0.36F)
+                            .clientTrackingRange(64)
+                            .updateInterval(2)
+                            .build("selma_breacher")
             );
 
     public static final DeferredHolder<EntityType<?>, EntityType<DemolitionDroneEntity>> DEMO_DRONE_ENTITY =
@@ -349,12 +379,38 @@ public class Breachable {
             () -> new SquadBannerItem(new Item.Properties().stacksTo(1))
     );
 
+    public static final DeferredItem<MaverickTorchItem> MAVERICK_TORCH_ITEM = ITEMS.register(
+            "maverick_torch",
+            () -> new MaverickTorchItem(new Item.Properties().stacksTo(1).durability(240))
+    );
+
+    public static final DeferredItem<SuryaGateItem> SURYA_GATE_ITEM = ITEMS.register(
+            "surya_gate",
+            () -> new SuryaGateItem(new Item.Properties().stacksTo(3))
+    );
+
+    public static final DeferredItem<DenariConnectorItem> DENARI_CONNECTOR_ITEM = ITEMS.register(
+            "denari_connector",
+            () -> new DenariConnectorItem(new Item.Properties().stacksTo(7))
+    );
+
+    public static final DeferredItem<SiphonDisruptorItem> SIPHON_DISRUPTOR_ITEM = ITEMS.register(
+            "ammo_siphon",
+            () -> new SiphonDisruptorItem(new Item.Properties().stacksTo(2))
+    );
+
+    public static final DeferredItem<SelmaBreacherItem> SELMA_BREACHER_ITEM = ITEMS.register(
+            "selma_breacher",
+            () -> new SelmaBreacherItem(new Item.Properties().stacksTo(3))
+    );
+
     public Breachable(IEventBus modBus, ModContainer container) {
         BLOCKS.register(modBus);
         ITEMS.register(modBus);
         ENTITIES.register(modBus);
         MENUS.register(modBus);
         container.registerConfig(ModConfig.Type.COMMON, BreachConfig.SPEC);
+        container.registerConfig(ModConfig.Type.COMMON, Wave8Config.SPEC, "breachable-wave8.toml");
         modBus.addListener(BreachConfig::onLoad);
         modBus.addListener(BreachConfig::onReload);
         modBus.addListener(Breachable::addCreative);
@@ -370,6 +426,7 @@ public class Breachable {
         NeoForge.EVENT_BUS.addListener(BarricadeManager::onServerTick);
         NeoForge.EVENT_BUS.addListener(BarricadeManager::onLeftClickBlock);
         NeoForge.EVENT_BUS.addListener(BarricadeManager::onRightClickBlock);
+        NeoForge.EVENT_BUS.addListener(BarricadeManager::onPlayerLogout);
 
         NeoForge.EVENT_BUS.addListener(ThermiteManager::onServerTick);
         NeoForge.EVENT_BUS.addListener(ThermiteManager::onRightClickBlock);
@@ -378,6 +435,7 @@ public class Breachable {
 
         NeoForge.EVENT_BUS.addListener(ReinforcementManager::onServerTick);
         NeoForge.EVENT_BUS.addListener(ReinforcementManager::onRightClickBlock);
+        NeoForge.EVENT_BUS.addListener(ReinforcementManager::onPlayerLogout);
 
         NeoForge.EVENT_BUS.addListener(BanditManager::onServerTick);
         NeoForge.EVENT_BUS.addListener(BanditManager::onRightClickBlock);
@@ -397,6 +455,7 @@ public class Breachable {
         NeoForge.EVENT_BUS.addListener(BreachChargeManager::onServerTick);
         NeoForge.EVENT_BUS.addListener(BreachChargeManager::onRightClickBlock);
         NeoForge.EVENT_BUS.addListener(BreachChargeManager::onLeftClickBlock);
+        NeoForge.EVENT_BUS.addListener(BreachChargeManager::onPlayerLogout);
 
         NeoForge.EVENT_BUS.addListener(ShieldManager::onRightClickBlock);
         NeoForge.EVENT_BUS.addListener(ShieldManager::onLeftClickBlock);
@@ -428,6 +487,17 @@ public class Breachable {
         NeoForge.EVENT_BUS.addListener(ClusterChargeManager::onLeftClickBlock);
 
         NeoForge.EVENT_BUS.addListener(GasManager::onServerTick);
+
+        NeoForge.EVENT_BUS.addListener(MaverickTorchManager::onServerTick);
+
+        NeoForge.EVENT_BUS.addListener(SuryaGateManager::onServerTick);
+        NeoForge.EVENT_BUS.addListener(SuryaGateManager::onLeftClickBlock);
+        NeoForge.EVENT_BUS.addListener(SuryaGateManager::onRightClickBlock);
+        NeoForge.EVENT_BUS.addListener(SuryaGateManager::onPlayerLogin);
+        NeoForge.EVENT_BUS.addListener(SuryaGateManager::onPlayerChangedDimension);
+
+        NeoForge.EVENT_BUS.addListener(DenariManager::onServerTick);
+        NeoForge.EVENT_BUS.addListener(SiphonManager::onServerTick);
 
         NeoForge.EVENT_BUS.addListener(TwinShellManager::onPlayerDeath);
         NeoForge.EVENT_BUS.addListener(TwinShellManager::onPlayerLogout);
@@ -508,6 +578,11 @@ public class Breachable {
             event.accept(SILENT_STEP_ITEM);
             event.accept(FOOTPRINT_VISOR_ITEM);
             event.accept(SQUAD_BANNER_ITEM);
+            event.accept(MAVERICK_TORCH_ITEM);
+            event.accept(SURYA_GATE_ITEM);
+            event.accept(DENARI_CONNECTOR_ITEM);
+            event.accept(SIPHON_DISRUPTOR_ITEM);
+            event.accept(SELMA_BREACHER_ITEM);
         }
     }
 }

@@ -8,6 +8,9 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
@@ -21,6 +24,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.fml.ModList;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
@@ -28,7 +32,10 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Predicate;
 
 public final class BreachChargeManager {
@@ -37,6 +44,14 @@ public final class BreachChargeManager {
     public static final int DETONATE_JAMMED = 2;
 
     private static final List<ArmedCharge> ARMED_CHARGES = new ArrayList<>();
+    private static final Map<UUID, PendingPlacement> PENDING_PLACEMENTS = new HashMap<>();
+
+    private record PendingPlacement(
+            ResourceKey<Level> dimension,
+            BlockPos anchorPos,
+            BlockPos matPos,
+            Direction attachedFace
+    ) {}
 
     private static final class ArmedCharge {
         final ResourceKey<Level> dimension;
@@ -54,6 +69,108 @@ public final class BreachChargeManager {
 
     public static void clearArmedCharges(ServerLevel level) {
         ARMED_CHARGES.removeIf(a -> a.dimension.equals(level.dimension()));
+        PENDING_PLACEMENTS.entrySet().removeIf(e -> e.getValue().dimension().equals(level.dimension()));
+    }
+
+    public static boolean canClientStartPlacement(Level level, BlockPos clickedPos, Direction clickedFace) {
+        BlockState state = level.getBlockState(clickedPos);
+        if (!canBreachChargeAffectClient(level, clickedPos, state)) return false;
+        BlockPos matPos = clickedPos.relative(clickedFace);
+        return level.getBlockState(matPos).canBeReplaced();
+    }
+
+    public static boolean beginPlacement(
+            ServerLevel level,
+            ServerPlayer player,
+            BlockPos clickedPos,
+            Direction clickedFace
+    ) {
+        BlockState state = level.getBlockState(clickedPos);
+        if (!canBreachChargeAffect(level, clickedPos, state)) {
+            if (ReinforcementManager.isValidReinforcedBlock(level, clickedPos) || MiraData.get(level).isMiraBlock(clickedPos)) {
+                player.displayClientMessage(Component.translatable("msg.breachable.breach_too_hard"), true);
+                level.playSound(null, clickedPos, SoundEvents.ANVIL_LAND, SoundSource.BLOCKS, 0.5f, 1.5f);
+            }
+            return false;
+        }
+
+        BlockPos matPos = clickedPos.relative(clickedFace);
+        if (!isMatSpaceFree(level, matPos)) {
+            return false;
+        }
+
+        PENDING_PLACEMENTS.put(player.getUUID(), new PendingPlacement(
+                level.dimension(),
+                clickedPos.immutable(),
+                matPos.immutable(),
+                clickedFace
+        ));
+        level.playSound(null, clickedPos, SoundEvents.WOOL_PLACE, SoundSource.BLOCKS, 0.7f, 0.9f);
+        return true;
+    }
+
+    public static void onPlaceUseTick(ServerLevel level, ServerPlayer player, int elapsed, int total) {
+        PendingPlacement pending = PENDING_PLACEMENTS.get(player.getUUID());
+        if (pending == null || !pending.dimension().equals(level.dimension())) {
+            player.stopUsingItem();
+            return;
+        }
+
+        boolean valid = player.position().distanceTo(Vec3.atCenterOf(pending.anchorPos())) <= 5.75
+                && canBreachChargeAffect(level, pending.anchorPos(), level.getBlockState(pending.anchorPos()))
+                && isMatSpaceFree(level, pending.matPos());
+        if (!valid) {
+            PENDING_PLACEMENTS.remove(player.getUUID());
+            player.stopUsingItem();
+            player.displayClientMessage(Component.translatable("msg.breachable.breach_cancelled"), true);
+            return;
+        }
+
+        player.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 6, 3, false, false, false));
+        player.displayClientMessage(buildProgressBar(Component.translatable("bar.breachable.placing_breach"), elapsed, total), true);
+
+        if (elapsed == 10) {
+            level.playSound(null, pending.matPos(), SoundEvents.IRON_TRAPDOOR_CLOSE, SoundSource.BLOCKS, 0.75f, 0.95f);
+        } else if (elapsed == 24) {
+            level.playSound(null, pending.matPos(), SoundEvents.TRIPWIRE_CLICK_ON, SoundSource.BLOCKS, 0.85f, 1.55f);
+        }
+    }
+
+    public static boolean completePlacement(ServerLevel level, ServerPlayer player, ItemStack stack) {
+        PendingPlacement pending = PENDING_PLACEMENTS.remove(player.getUUID());
+        if (pending == null || !pending.dimension().equals(level.dimension())) return false;
+        return tryPlaceCharge(level, player, pending.anchorPos(), pending.attachedFace(), stack);
+    }
+
+    public static void cancelPlacement(Player player) {
+        PENDING_PLACEMENTS.remove(player.getUUID());
+    }
+
+    public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        PENDING_PLACEMENTS.remove(event.getEntity().getUUID());
+    }
+
+    private static boolean isMatSpaceFree(ServerLevel level, BlockPos matPos) {
+        if (!level.getBlockState(matPos).canBeReplaced()) return false;
+        return !BreachChargeData.get(level).isChargeBlock(matPos)
+                && !ThermiteData.get(level).isChargeBlock(matPos)
+                && !BarricadeData.get(level).isBarricade(matPos)
+                && !BanditData.get(level).isBattery(matPos)
+                && !MuteData.get(level).isJammer(matPos)
+                && !ShieldData.get(level).isShieldBlock(matPos);
+    }
+
+    private static Component buildProgressBar(Component label, int elapsed, int total) {
+        int bars = 14;
+        int filled = Math.max(0, Math.min(bars, Math.round((elapsed / (float) Math.max(1, total)) * bars)));
+        StringBuilder sb = new StringBuilder(" §7[§e");
+        for (int i = 0; i < bars; i++) {
+            if (i == filled) sb.append("§8");
+            sb.append("|");
+        }
+        int pct = Math.min(100, Math.round((elapsed / (float) Math.max(1, total)) * 100.0F));
+        sb.append("§7] §f").append(pct).append("%");
+        return label.copy().append(Component.literal(sb.toString()));
     }
 
     public static boolean tryPlaceCharge(
@@ -395,6 +512,9 @@ public final class BreachChargeManager {
         MuteManager.onExplosion(level, backCenter, 3.0f);
         ShieldManager.onExplosion(level, backCenter, 3.2f, (float) maxHardness);
         RazorWireManager.onExplosion(level, backCenter, 3.2f);
+        DenariManager.onExplosion(level, backCenter, 3.2f);
+        SiphonManager.onExplosion(level, backCenter, 3.2f);
+        AceSelmaManager.onExplosion(level, backCenter, 3.2f);
         onExplosion(level, blastCenter, 2.5f);
         ThermiteManager.onExplosion(level, blastCenter, 2.5f);
 

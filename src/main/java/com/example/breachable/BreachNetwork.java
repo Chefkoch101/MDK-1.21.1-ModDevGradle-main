@@ -100,6 +100,16 @@ public final class BreachNetwork {
                 MiraSyncPayload.STREAM_CODEC,
                 BreachNetwork::handleMiraSync
         );
+        registrar.playToClient(
+                DeployLockPayload.TYPE,
+                DeployLockPayload.STREAM_CODEC,
+                BreachNetwork::handleDeployLock
+        );
+        registrar.playToClient(
+                GadgetLaserSyncPayload.TYPE,
+                GadgetLaserSyncPayload.STREAM_CODEC,
+                BreachNetwork::handleGadgetLasers
+        );
     }
 
     private static void handlePulsePing(PulsePingPayload payload, IPayloadContext context) {
@@ -192,5 +202,13 @@ public final class BreachNetwork {
 
     private static void handleMiraSync(MiraSyncPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> MiraClientState.update(payload));
+    }
+
+    private static void handleDeployLock(DeployLockPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> DeployLockClientState.update(payload));
+    }
+
+    private static void handleGadgetLasers(GadgetLaserSyncPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> GadgetLaserClientState.update(payload));
     }
 }
