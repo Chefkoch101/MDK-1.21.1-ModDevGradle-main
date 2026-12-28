@@ -1,0 +1,12 @@
+{
+  "variants": {
+    "facing=north,triggered=false": { "model": "breachable:block/snap_trap_armed" },
+    "facing=east,triggered=false":  { "model": "breachable:block/snap_trap_armed", "y": 90 },
+    "facing=south,triggered=false": { "model": "breachable:block/snap_trap_armed", "y": 180 },
+    "facing=west,triggered=false":  { "model": "breachable:block/snap_trap_armed", "y": 270 },
+    "facing=north,triggered=true":  { "model": "breachable:block/snap_trap_triggered" },
+    "facing=east,triggered=true":   { "model": "breachable:block/snap_trap_triggered", "y": 90 },
+    "facing=south,triggered=true":  { "model": "breachable:block/snap_trap_triggered", "y": 180 },
+    "facing=west,triggered=true":   { "model": "breachable:block/snap_trap_triggered", "y": 270 }
+  }
+}

@@ -37,7 +37,23 @@ public record MatchSyncPayload(
         List<String> defSpawnNames,
         List<String> siteSummary,
         int atkBotCount,
-        int defBotCount
+        int defBotCount,
+        List<String> bannedKits,
+        String myBanVote,
+        List<String> teamBanVotes,
+        String mapSelectMode,
+        List<String> mapCandidates,
+        String myMapVote,
+        List<String> mapVoteCounts,
+        List<String> sitePairSummaries,
+        List<String> lockedSitePairs,
+        String mySiteVote,
+        List<String> siteVoteCounts,
+        String activeSitePair,
+        List<String> defaultCamNames,
+        String arenaSiteMode,
+        boolean effectiveUseSitePairs,
+        String globalSiteOverride
 ) implements CustomPacketPayload {
 
     public static final CustomPacketPayload.Type<MatchSyncPayload> TYPE =
@@ -96,6 +112,22 @@ public record MatchSyncPayload(
         writeList(buf, p.siteSummary);
         buf.writeVarInt(p.atkBotCount);
         buf.writeVarInt(p.defBotCount);
+        writeList(buf, p.bannedKits);
+        buf.writeUtf(p.myBanVote, 48);
+        writeList(buf, p.teamBanVotes);
+        buf.writeUtf(p.mapSelectMode, 16);
+        writeList(buf, p.mapCandidates);
+        buf.writeUtf(p.myMapVote, 48);
+        writeList(buf, p.mapVoteCounts);
+        writeList(buf, p.sitePairSummaries, 96);
+        writeList(buf, p.lockedSitePairs);
+        buf.writeUtf(p.mySiteVote, 48);
+        writeList(buf, p.siteVoteCounts);
+        buf.writeUtf(p.activeSitePair, 48);
+        writeList(buf, p.defaultCamNames, 96);
+        buf.writeUtf(p.arenaSiteMode != null ? p.arenaSiteMode : "PAIRS", 16);
+        buf.writeBoolean(p.effectiveUseSitePairs);
+        buf.writeUtf(p.globalSiteOverride != null ? p.globalSiteOverride : "ARENA", 16);
     }
 
     private static MatchSyncPayload read(FriendlyByteBuf buf) {
@@ -127,7 +159,23 @@ public record MatchSyncPayload(
                 readList(buf),
                 readList(buf),
                 buf.readVarInt(),
-                buf.readVarInt()
+                buf.readVarInt(),
+                readList(buf),
+                buf.readUtf(48),
+                readList(buf),
+                buf.readUtf(16),
+                readList(buf),
+                buf.readUtf(48),
+                readList(buf),
+                readList(buf, 96),
+                readList(buf),
+                buf.readUtf(48),
+                readList(buf),
+                buf.readUtf(48),
+                readList(buf, 96),
+                buf.readUtf(16),
+                buf.readBoolean(),
+                buf.readUtf(16)
         );
     }
 

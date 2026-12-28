@@ -7,6 +7,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -58,6 +59,8 @@ public final class FootprintManager {
     private static final Set<UUID> ACTIVE_VISORS = new HashSet<>();
     private static final Map<UUID, Long> EMP_DISABLED_UNTIL = new HashMap<>();
     private static final Map<UUID, Long> DAMAGE_STATIC_UNTIL = new HashMap<>();
+    private static final Map<UUID, Integer> SCANS_USED = new HashMap<>();
+    private static final Map<UUID, Long> SCAN_COOLDOWN_UNTIL = new HashMap<>();
 
     private FootprintManager() {}
 
@@ -146,6 +149,12 @@ public final class FootprintManager {
                 for (ServerPlayer player : level.players()) {
                     recordEntityStep(deque, player, now, minStepDistSq);
                 }
+                // Also record footprints for match bots so Jackal scanning works in bot rounds too
+                for (Entity ent : level.getAllEntities()) {
+                    if (ent instanceof SquadMinionEntity bot && bot.isMatchBot() && bot.isAlive()) {
+                        recordEntityStep(deque, bot, now, minStepDistSq);
+                    }
+                }
 
                 if (detectMobs && !ACTIVE_VISORS.isEmpty()) {
                     double viewRange = BreachConfig.VISOR_RANGE.get() + 4.0;
@@ -219,7 +228,10 @@ public final class FootprintManager {
         double offX = Math.cos(yawRad) * sideSign;
         double offZ = Math.sin(yawRad) * sideSign;
 
-        String teamName = entity.getTeam() != null ? entity.getTeam().getName() : "";
+        String mTeam = MatchManager.getCombatantTeam(entity.getUUID());
+        String teamName = ("ATK".equals(mTeam) || "DEF".equals(mTeam))
+                ? mTeam
+                : (entity.getTeam() != null ? entity.getTeam().getName() : "");
         deque.addLast(new Footprint(
                 cur.x + offX,
                 cur.y,
@@ -271,8 +283,11 @@ public final class FootprintManager {
         double rangeSq = range * range;
         long lifetimeTicks = Math.max(40L, BreachConfig.VISOR_FOOTPRINT_LIFETIME_SECONDS.get() * 20L);
         boolean showTeammates = BreachConfig.VISOR_SHOW_TEAMMATES.get();
+        String matchSide = MatchManager.getPlayerTeam(id);
         Team myTeam = viewer.getTeam();
-        String myTeamName = myTeam != null ? myTeam.getName() : "";
+        String myTeamName = ("ATK".equals(matchSide) || "DEF".equals(matchSide))
+                ? matchSide
+                : (myTeam != null ? myTeam.getName() : "");
         Vec3 eye = viewer.getEyePosition();
 
         List<Footprint> candidates = new ArrayList<>();
@@ -308,6 +323,169 @@ public final class FootprintManager {
         PacketDistributor.sendToPlayer(viewer, new FootprintSyncPayload(true, false, false, false, out));
     }
 
+    /**
+     * Completes a Jackal Eyenox footprint scan:
+     * - Identifies the footprint's owner (player or match bot)
+     * - Reveals their Operator/Kit on the team roster via MatchManager.onEnemyScanned()
+     * - Broadcasts a static 3D location marker (position AT TIME OF SCAN) to scanner & teammates
+     */
+    public static void handleScanAction(ServerPlayer scanner, FootprintScanActionPayload payload) {
+        if (!Wave8Config.JACKAL_SCAN_ENABLED.get()) return;
+        UUID scannerId = scanner.getUUID();
+        if (!ACTIVE_VISORS.contains(scannerId) || !scanner.isAlive() || scanner.isSpectator()) return;
+
+        ServerLevel level = scanner.serverLevel();
+        long now = level.getServer().getTickCount();
+
+        // Check EMP / Damage static / Mute jammer
+        Long empUntil = EMP_DISABLED_UNTIL.get(scannerId);
+        if (empUntil != null && now < empUntil) return;
+        Long staticUntil = DAMAGE_STATIC_UNTIL.get(scannerId);
+        if (staticUntil != null && now < staticUntil) return;
+        if (BreachConfig.VISOR_JAMMED_BY_MUTE.get() && MuteManager.isBlockJammed(level, scanner.blockPosition())) {
+            scanner.displayClientMessage(Component.translatable("msg.breachable.signal_jammed"), true);
+            return;
+        }
+
+        // Check per-round scan cap & cooldown
+        int maxUses = Wave8Config.JACKAL_SCAN_MAX_USES.get();
+        int used = SCANS_USED.getOrDefault(scannerId, 0);
+        if (maxUses > 0 && used >= maxUses && !scanner.getAbilities().instabuild) {
+            scanner.displayClientMessage(Component.translatable("msg.breachable.visor_scan_depleted"), true);
+            scanner.playNotifySound(SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.PLAYERS, 0.6f, 0.55f);
+            return;
+        }
+        Long cdUntil = SCAN_COOLDOWN_UNTIL.get(scannerId);
+        if (cdUntil != null && now < cdUntil) {
+            int rem = (int) Math.max(1L, Math.ceil((cdUntil - now) / 20.0));
+            scanner.displayClientMessage(Component.translatable("msg.breachable.visor_scan_cooldown", rem), true);
+            return;
+        }
+
+        // Verify scan range
+        double maxRange = Wave8Config.JACKAL_SCAN_RANGE.get() + 1.25;
+        Vec3 scanPt = new Vec3(payload.targetX(), payload.targetY(), payload.targetZ());
+        if (scanner.getEyePosition().distanceToSqr(scanPt) > maxRange * maxRange) {
+            return;
+        }
+
+        // Find matching enemy footprint closest to payload coordinates
+        Deque<Footprint> deque = PRINTS_BY_DIM.get(level.dimension());
+        if (deque == null || deque.isEmpty()) return;
+
+        long lifetimeTicks = Math.max(40L, BreachConfig.VISOR_FOOTPRINT_LIFETIME_SECONDS.get() * 20L);
+        String scannerMatchSide = MatchManager.getPlayerTeam(scannerId);
+        String scannerTeam = ("ATK".equals(scannerMatchSide) || "DEF".equals(scannerMatchSide))
+                ? scannerMatchSide
+                : (scanner.getTeam() != null ? scanner.getTeam().getName() : "");
+
+        Footprint best = null;
+        double bestDistSq = 1.65 * 1.65;
+        for (Footprint fp : deque) {
+            if (fp.ownerUuid().equals(scannerId)) continue;
+            if (!scannerTeam.isEmpty() && scannerTeam.equals(fp.teamName())) continue;
+            if ((now - fp.createdTick()) > lifetimeTicks) continue;
+            double dx = fp.x() - payload.targetX();
+            double dy = fp.y() - payload.targetY();
+            double dz = fp.z() - payload.targetZ();
+            double dSq = dx * dx + dy * dy + dz * dz;
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                best = fp;
+            }
+        }
+        if (best == null) {
+            scanner.displayClientMessage(Component.translatable("msg.breachable.visor_scan_miss"), true);
+            return;
+        }
+
+        UUID targetUuid = best.ownerUuid();
+        LivingEntity targetEntity = level.getServer().getPlayerList().getPlayer(targetUuid);
+        if (targetEntity == null) {
+            Entity raw = level.getEntity(targetUuid);
+            if (raw instanceof LivingEntity le) {
+                targetEntity = le;
+            }
+        }
+        if (targetEntity == null || !targetEntity.isAlive() || targetEntity.isSpectator()) {
+            scanner.displayClientMessage(Component.translatable("msg.breachable.visor_scan_dead"), true);
+            scanner.playNotifySound(SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.PLAYERS, 0.55f, 0.65f);
+            return;
+        }
+
+        // Caveira counter: Silent Step active at completion evades the track ping
+        if (Wave8Config.JACKAL_SCAN_BLOCKED_BY_SILENT_STEP.get() && SilentStepManager.isActive(targetEntity)) {
+            scanner.displayClientMessage(Component.translatable("msg.breachable.visor_scan_evaded"), true);
+            scanner.playNotifySound(SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.PLAYERS, 0.6f, 0.5f);
+            return;
+        }
+
+        // Consume scan charge & set cooldown
+        if (!scanner.getAbilities().instabuild) {
+            SCANS_USED.put(scannerId, used + 1);
+        }
+        int cdTicks = Math.max(0, Wave8Config.JACKAL_SCAN_COOLDOWN_SEC.get() * 20);
+        if (cdTicks > 0) {
+            SCAN_COOLDOWN_UNTIL.put(scannerId, now + cdTicks);
+        }
+
+        // 1. Reveal enemy Operator Kit on team roster HUD!
+        MatchManager.onEnemyScanned(level, scanner, targetUuid);
+
+        String targetName = MatchManager.getCombatantName(level, targetUuid);
+        if ("Enemy".equals(targetName)) {
+            targetName = targetEntity.getName().getString();
+        }
+        String kitName = MatchManager.getActiveRoundKit(targetUuid);
+        if (kitName == null || kitName.isEmpty()) {
+            kitName = MatchManager.getSelectedKitForPlayer(targetUuid);
+        }
+        if (kitName == null || kitName.isEmpty()) {
+            kitName = targetName;
+        }
+
+        // 2. Snapshot exact static location AT THE MOMENT OF SCAN and broadcast 3D marker to team!
+        Vec3 snapPos = targetEntity.position().add(0.0, targetEntity.getBbHeight() * 0.6, 0.0);
+        int markerTicks = Math.max(40, Wave8Config.JACKAL_SCAN_MARKER_SECONDS.get() * 20);
+
+        FootprintMarkerPayload selfPkt = new FootprintMarkerPayload(
+                snapPos.x, snapPos.y, snapPos.z, targetName, kitName, markerTicks, false
+        );
+        FootprintMarkerPayload teamPkt = new FootprintMarkerPayload(
+                snapPos.x, snapPos.y, snapPos.z, targetName, kitName, markerTicks, true
+        );
+
+        PacketDistributor.sendToPlayer(scanner, selfPkt);
+        scanner.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.85f, 1.65f);
+        int remaining = maxUses > 0 ? Math.max(0, maxUses - (used + 1)) : 99;
+        Component msg = maxUses > 0
+                ? Component.translatable("msg.breachable.visor_scan_success", kitName, targetName, remaining)
+                : Component.translatable("msg.breachable.visor_scan_success_inf", kitName, targetName);
+        scanner.displayClientMessage(msg, true);
+
+        Team scoreTeam = scanner.getTeam();
+        for (ServerPlayer mate : level.getServer().getPlayerList().getPlayers()) {
+            if (mate == scanner) continue;
+            boolean sameTeam = false;
+            if ("ATK".equals(scannerMatchSide) || "DEF".equals(scannerMatchSide)) {
+                sameTeam = scannerMatchSide.equals(MatchManager.getPlayerTeam(mate.getUUID()));
+            } else if (scoreTeam != null) {
+                sameTeam = scoreTeam.equals(mate.getTeam());
+            }
+            if (sameTeam) {
+                PacketDistributor.sendToPlayer(mate, teamPkt);
+                mate.displayClientMessage(Component.translatable("msg.breachable.visor_scan_team", kitName, targetName), true);
+                mate.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.55f, 1.55f);
+            }
+        }
+
+        // 3. Optional subtle warning to scanned enemy
+        if (Wave8Config.JACKAL_SCAN_NOTIFY_TARGET.get() && targetEntity instanceof ServerPlayer spVictim) {
+            spVictim.displayClientMessage(Component.translatable("msg.breachable.visor_scanned_warning"), true);
+            spVictim.playNotifySound(SoundEvents.NOTE_BLOCK_PLING.value(), SoundSource.PLAYERS, 0.65f, 0.65f);
+        }
+    }
+
     public static void onPlayerDeath(LivingDeathEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
         UUID id = player.getUUID();
@@ -326,10 +504,14 @@ public final class FootprintManager {
         EMP_DISABLED_UNTIL.remove(id);
         LAST_STEP_POS.remove(id);
         NEXT_LEFT_FOOT.remove(id);
+        SCANS_USED.remove(id);
+        SCAN_COOLDOWN_UNTIL.remove(id);
     }
 
     public static void clearAll(ServerLevel level) {
         PRINTS_BY_DIM.remove(level.dimension());
+        SCANS_USED.clear();
+        SCAN_COOLDOWN_UNTIL.clear();
         for (ServerPlayer player : level.players()) {
             UUID id = player.getUUID();
             ACTIVE_VISORS.remove(id);

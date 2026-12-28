@@ -49,9 +49,9 @@ public final class TacticalMapGenerator {
     public static final int DEFAULT_SIDE = 5;
     public static final int DEFAULT_FLOORS = 2;
     public static final int MIN_SIDE = 3;
-    public static final int MAX_SIDE = 15;
+    public static final int MAX_SIDE = 64;
     public static final int MIN_FLOORS = 1;
-    public static final int MAX_FLOORS = 8;
+    public static final int MAX_FLOORS = 32;
 
     // Direction bitmasks for SCP:CB room-cell topology
     private static final int DIR_N = 1;

@@ -1,0 +1,94 @@
+{
+  "variants": {
+    "facing=north,plates=0": {
+      "model": "breachable:block/armor_pack_0"
+    },
+    "facing=north,plates=1": {
+      "model": "breachable:block/armor_pack_1"
+    },
+    "facing=north,plates=2": {
+      "model": "breachable:block/armor_pack_2"
+    },
+    "facing=north,plates=3": {
+      "model": "breachable:block/armor_pack_3"
+    },
+    "facing=north,plates=4": {
+      "model": "breachable:block/armor_pack_4"
+    },
+    "facing=north,plates=5": {
+      "model": "breachable:block/armor_pack_5"
+    },
+    "facing=east,plates=0": {
+      "model": "breachable:block/armor_pack_0",
+      "y": 90
+    },
+    "facing=east,plates=1": {
+      "model": "breachable:block/armor_pack_1",
+      "y": 90
+    },
+    "facing=east,plates=2": {
+      "model": "breachable:block/armor_pack_2",
+      "y": 90
+    },
+    "facing=east,plates=3": {
+      "model": "breachable:block/armor_pack_3",
+      "y": 90
+    },
+    "facing=east,plates=4": {
+      "model": "breachable:block/armor_pack_4",
+      "y": 90
+    },
+    "facing=east,plates=5": {
+      "model": "breachable:block/armor_pack_5",
+      "y": 90
+    },
+    "facing=south,plates=0": {
+      "model": "breachable:block/armor_pack_0",
+      "y": 180
+    },
+    "facing=south,plates=1": {
+      "model": "breachable:block/armor_pack_1",
+      "y": 180
+    },
+    "facing=south,plates=2": {
+      "model": "breachable:block/armor_pack_2",
+      "y": 180
+    },
+    "facing=south,plates=3": {
+      "model": "breachable:block/armor_pack_3",
+      "y": 180
+    },
+    "facing=south,plates=4": {
+      "model": "breachable:block/armor_pack_4",
+      "y": 180
+    },
+    "facing=south,plates=5": {
+      "model": "breachable:block/armor_pack_5",
+      "y": 180
+    },
+    "facing=west,plates=0": {
+      "model": "breachable:block/armor_pack_0",
+      "y": 270
+    },
+    "facing=west,plates=1": {
+      "model": "breachable:block/armor_pack_1",
+      "y": 270
+    },
+    "facing=west,plates=2": {
+      "model": "breachable:block/armor_pack_2",
+      "y": 270
+    },
+    "facing=west,plates=3": {
+      "model": "breachable:block/armor_pack_3",
+      "y": 270
+    },
+    "facing=west,plates=4": {
+      "model": "breachable:block/armor_pack_4",
+      "y": 270
+    },
+    "facing=west,plates=5": {
+      "model": "breachable:block/armor_pack_5",
+      "y": 270
+    }
+  }
+}

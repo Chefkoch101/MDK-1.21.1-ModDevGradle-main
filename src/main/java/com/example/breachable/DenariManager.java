@@ -99,11 +99,12 @@ public final class DenariManager {
                         if (isFriendlyToNode(a, target)) continue;
                         if (!intersectsSegment(target.getBoundingBox().inflate(0.12), pa, pb)) continue;
 
+                        boolean oc = OverclockRelayManager.isEntityOverclocked(a.getUUID()) || OverclockRelayManager.isEntityOverclocked(b.getUUID());
                         if (tripDmg > 0.0f) {
-                            target.hurt(level.damageSources().magic(), tripDmg);
+                            target.hurt(level.damageSources().magic(), oc ? tripDmg * 1.45F : tripDmg);
                         }
                         if (slowTicks > 0) {
-                            target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, slowTicks, slowAmp, false, true, true));
+                            target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, oc ? Math.round(slowTicks * 1.25F) : slowTicks, oc ? slowAmp + 1 : slowAmp, false, true, true));
                         }
 
                         Vec3 mid = target.position().add(0, target.getBbHeight() * 0.55, 0);
@@ -121,7 +122,8 @@ public final class DenariManager {
                             }
                         }
 
-                        BEAM_COOLDOWN_UNTIL.put(pairKey, now + rearmTicks);
+                        boolean ocRearm = OverclockRelayManager.isEntityOverclocked(a.getUUID()) || OverclockRelayManager.isEntityOverclocked(b.getUUID());
+                        BEAM_COOLDOWN_UNTIL.put(pairKey, now + (ocRearm ? Math.max(10, Math.round(rearmTicks * 0.60F)) : rearmTicks));
                         changed = true;
                         break;
                     }

@@ -64,7 +64,22 @@ public final class ArenaMapGenerator {
                 maxZ = Math.max(maxZ, sp.z());
                 if ("DEF".equals(viewerTeam)) refYs.add(Mth.floor(sp.y()));
             }
-            for (ArenaData.PlantSite site : arena.plantSites) {
+            List<ArenaData.PlantSite> mapSites = new ArrayList<>();
+            if (MatchManager.usesSitePairs(arena) && arena.hasPlayableSitePairs()) {
+                for (ArenaData.SitePair pair : arena.getPlayableSitePairs()) {
+                    mapSites.addAll(pair.getSites());
+                    for (ArenaData.SpawnPoint sp : pair.defSpawns) {
+                        minX = Math.min(minX, sp.x());
+                        maxX = Math.max(maxX, sp.x());
+                        minZ = Math.min(minZ, sp.z());
+                        maxZ = Math.max(maxZ, sp.z());
+                        if ("DEF".equals(viewerTeam)) refYs.add(Mth.floor(sp.y()));
+                    }
+                }
+            } else {
+                mapSites.addAll(arena.plantSites);
+            }
+            for (ArenaData.PlantSite site : mapSites) {
                 double sx = site.center().getX() + 0.5;
                 double sy = site.center().getY();
                 double sz = site.center().getZ() + 0.5;
@@ -73,6 +88,7 @@ public final class ArenaMapGenerator {
                 maxX = Math.max(maxX, sx + site.radius());
                 minZ = Math.min(minZ, sz - site.radius());
                 maxZ = Math.max(maxZ, sz + site.radius());
+                if ("DEF".equals(viewerTeam)) refYs.add(Mth.floor(sy));
             }
         }
 

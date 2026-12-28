@@ -4,6 +4,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -25,6 +28,12 @@ import org.joml.Vector3f;
  * while staying anchored with +-85 deg look angles and ignoring friendly Mute jammers.
  */
 public class StickyCamEntity extends ReconDroneEntity {
+    private static final EntityDataAccessor<Boolean> DATA_DEFAULT_CAM =
+            SynchedEntityData.defineId(StickyCamEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<String> DATA_CAM_NAME =
+            SynchedEntityData.defineId(StickyCamEntity.class, EntityDataSerializers.STRING);
+    private static final DustParticleOptions DEFAULT_CAM_LED_PARTICLE =
+            new DustParticleOptions(new Vector3f(1.0f, 0.22f, 0.16f), 0.42f);
     private static final DustParticleOptions ACTIVE_LED_PARTICLE =
             new DustParticleOptions(new Vector3f(0.15f, 0.85f, 1.0f), 0.42f);
 
@@ -39,6 +48,27 @@ public class StickyCamEntity extends ReconDroneEntity {
     public StickyCamEntity(EntityType<? extends StickyCamEntity> type, Level level) {
         super(type, level);
         this.setNoGravity(true);
+    }
+
+    @Override
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(DATA_DEFAULT_CAM, false);
+        builder.define(DATA_CAM_NAME, "");
+    }
+
+    public boolean isDefaultCam() { return this.entityData.get(DATA_DEFAULT_CAM); }
+    public String getCamLabel() { return this.entityData.get(DATA_CAM_NAME); }
+
+    public void configureAsDefaultCam(String camName) {
+        this.ownerUuid = null;
+        this.teamName = "DEF";
+        this.entityData.set(DATA_DEFAULT_CAM, true);
+        this.entityData.set(DATA_CAM_NAME, camName != null ? camName : "CAM");
+        double maxHp = Wave8Config.DEFAULT_CAM_HP.get();
+        var attr = this.getAttribute(Attributes.MAX_HEALTH);
+        if (attr != null) attr.setBaseValue(maxHp);
+        this.setHealth((float) maxHp);
     }
 
     public static AttributeSupplier.Builder createAttributes() {
@@ -111,7 +141,7 @@ public class StickyCamEntity extends ReconDroneEntity {
 
         // Faint blue LED while someone is watching live (visual tell for attackers)
         if (isCameraActive() && !empActive && this.tickCount % 6 == 0) {
-            serverLevel.sendParticles(ACTIVE_LED_PARTICLE, getX(), getY() + 0.14, getZ(), 1, 0.02, 0.02, 0.02, 0.0);
+            serverLevel.sendParticles(isDefaultCam() ? DEFAULT_CAM_LED_PARTICLE : ACTIVE_LED_PARTICLE, getX(), getY() + 0.14, getZ(), 1, 0.02, 0.02, 0.02, 0.0);
         }
     }
 
@@ -121,7 +151,7 @@ public class StickyCamEntity extends ReconDroneEntity {
         if (!player.isShiftKeyDown()) return InteractionResult.PASS;
         if (!(this.level() instanceof ServerLevel serverLevel)) return InteractionResult.SUCCESS;
 
-        if (!canPlayerPilot(player)) {
+        if (isDefaultCam() || !canPlayerPilot(player)) {
             return InteractionResult.PASS;
         }
 
@@ -148,6 +178,8 @@ public class StickyCamEntity extends ReconDroneEntity {
         tag.putDouble("AX", anchorX);
         tag.putDouble("AY", anchorY);
         tag.putDouble("AZ", anchorZ);
+        tag.putBoolean("IsDefaultCam", isDefaultCam());
+        tag.putString("CamLabel", getCamLabel());
     }
 
     @Override
@@ -159,5 +191,7 @@ public class StickyCamEntity extends ReconDroneEntity {
         anchorX = tag.getDouble("AX");
         anchorY = tag.getDouble("AY");
         anchorZ = tag.getDouble("AZ");
+        this.entityData.set(DATA_DEFAULT_CAM, tag.getBoolean("IsDefaultCam"));
+        this.entityData.set(DATA_CAM_NAME, tag.getString("CamLabel"));
     }
 }

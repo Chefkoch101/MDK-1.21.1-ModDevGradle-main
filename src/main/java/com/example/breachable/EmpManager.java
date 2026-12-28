@@ -30,7 +30,8 @@ public final class EmpManager {
         int disableTicks = BreachConfig.EMP_DISABLE_TICKS.get();
         boolean destroyGadgets = BreachConfig.EMP_DESTROY_GADGETS.get();
 
-        int affectedBandits = BanditManager.disableInRadius(level, center, radius, disableTicks, destroyGadgets);
+        int affectedBandits = BanditManager.disableInRadius(level, center, radius, disableTicks, destroyGadgets)
+                + ElectroClawManager.onEmpPulse(level, center, radius, disableTicks, destroyGadgets);
         int affectedMutes = MuteManager.disableInRadius(level, center, radius, disableTicks, destroyGadgets);
         int affectedTraps = EntryTrapManager.disableInRadius(level, center, radius, disableTicks, destroyGadgets);
         int affectedSensors = PulseSensorManager.onEmpPulse(level, center, radius, disableTicks)
@@ -42,7 +43,20 @@ public final class EmpManager {
                 + SuryaGateManager.onEmpPulse(level, center, radius, disableTicks)
                 + DenariManager.onEmpPulse(level, center, radius, disableTicks)
                 + SiphonManager.onEmpPulse(level, center, radius, disableTicks)
-                + AceSelmaManager.onEmpPulse(level, center, radius);
+                + AceSelmaManager.onEmpPulse(level, center, radius)
+                + SanityStationManager.onEmpPulse(level, center, radius, disableTicks)
+                + TacticalRadarManager.onEmpPulse(level, center, radius, disableTicks)
+                + MotionScannerManager.onEmpPulse(level, center, radius, disableTicks)
+                + KingManager.onEmpPulse(level, center, radius, disableTicks)
+                + EchoVisorManager.onEmpPulse(level, center, radius, disableTicks)
+                + RegicideManager.onEmpPulse(level, center, radius, disableTicks)
+                + SiphonWhipManager.onEmpPulse(level, center, radius, disableTicks)
+                + OverclockRelayManager.onEmpPulse(level, center, radius, disableTicks)
+                + DeadeyeManager.onEmpPulse(level, center, radius, disableTicks)
+                + BadCompositionManager.onEmpPulse(level, center, radius, disableTicks)
+                + WendigoManager.onEmpPulse(level, center, radius, disableTicks)
+                + BadDoctorManager.onEmpPulse(level, center, radius);
+        DeadeyeHomingManager.onEmpPulse(level, center, radius, disableTicks);
 
         int affectedDrones = 0;
         if (BreachConfig.EMP_AFFECT_DRONES.get()) {
@@ -56,6 +70,17 @@ public final class EmpManager {
                 if (entity instanceof HoloDecoyEntity decoy) {
                     affectedDrones++;
                     decoy.shatterByEnemy(level);
+                    continue;
+                }
+
+                if (entity instanceof PestBotEntity pest) {
+                    affectedDrones++;
+                    level.sendParticles(ParticleTypes.ELECTRIC_SPARK, entity.getX(), entity.getY() + 0.12, entity.getZ(), 14, 0.2, 0.15, 0.2, 0.2);
+                    if (destroyGadgets) {
+                        pest.hurt(level.damageSources().lightningBolt(), 100.0f);
+                    } else {
+                        pest.disableByEmp(level.getServer().getTickCount() + disableTicks);
+                    }
                     continue;
                 }
 

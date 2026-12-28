@@ -17,7 +17,9 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3f;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -225,11 +227,15 @@ public final class TwinShellManager {
 
     private static void removeOwnerShell(ServerLevel level, UUID ownerUuid) {
         ACTIVE_SHELLS.remove(ownerUuid);
+        List<TwinShellEntity> toRemove = new ArrayList<>();
         for (Entity e : level.getAllEntities()) {
             if (e instanceof TwinShellEntity shell && shell.isAlive() && ownerUuid.equals(shell.getOwnerUuid())) {
-                DroneManager.onDroneRemoved(level, shell, false);
-                shell.discard();
+                toRemove.add(shell);
             }
+        }
+        for (TwinShellEntity shell : toRemove) {
+            DroneManager.onDroneRemoved(level, shell, false);
+            shell.discard();
         }
     }
 
@@ -237,11 +243,15 @@ public final class TwinShellManager {
         ACTIVE_SHELLS.clear();
         DESTROYED_THIS_LIFE.clear();
         CHANNEL_ORIGIN.clear();
+        List<TwinShellEntity> toRemove = new ArrayList<>();
         for (Entity e : level.getAllEntities()) {
             if (e instanceof TwinShellEntity shell) {
-                DroneManager.onDroneRemoved(level, shell, false);
-                shell.discard();
+                toRemove.add(shell);
             }
+        }
+        for (TwinShellEntity shell : toRemove) {
+            DroneManager.onDroneRemoved(level, shell, false);
+            shell.discard();
         }
     }
 

@@ -26,9 +26,16 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import java.util.HashSet;
+import java.util.Set;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+import net.neoforged.neoforge.client.event.RenderLivingEvent;
+import net.neoforged.neoforge.client.event.ViewportEvent;
+import java.util.UUID;
 import org.joml.Matrix4f;
 
 @EventBusSubscriber(modid = Breachable.MOD_ID, bus = EventBusSubscriber.Bus.GAME, value = Dist.CLIENT)
@@ -41,13 +48,23 @@ public final class GadgetLaserClientRenderer {
             ResourceLocation.fromNamespaceAndPath(Breachable.MOD_ID, "textures/entity/siphon_disruptor_3d.png");
     public static final ResourceLocation SELMA_TEX =
             ResourceLocation.fromNamespaceAndPath(Breachable.MOD_ID, "textures/entity/selma_breacher_3d.png");
+    public static final ResourceLocation KINETIC_DISC_TEX =
+            ResourceLocation.fromNamespaceAndPath(Breachable.MOD_ID, "textures/entity/kinetic_disc_3d.png");
+    public static final ResourceLocation ELECTRO_CLAW_TEX =
+            ResourceLocation.fromNamespaceAndPath(Breachable.MOD_ID, "textures/entity/electro_claw_3d.png");
 
+    public static final ModelLayerLocation SURYA_LAYER =
+            new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath(Breachable.MOD_ID, "surya_projector_3d"), "main");
     public static final ModelLayerLocation DENARI_LAYER =
             new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath(Breachable.MOD_ID, "denari_connector_3d"), "main");
     public static final ModelLayerLocation SIPHON_LAYER =
             new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath(Breachable.MOD_ID, "siphon_disruptor_3d"), "main");
     public static final ModelLayerLocation SELMA_LAYER =
             new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath(Breachable.MOD_ID, "selma_breacher_3d"), "main");
+    public static final ModelLayerLocation KINETIC_DISC_LAYER =
+            new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath(Breachable.MOD_ID, "kinetic_disc_3d"), "main");
+    public static final ModelLayerLocation ELECTRO_CLAW_LAYER =
+            new ModelLayerLocation(ResourceLocation.fromNamespaceAndPath(Breachable.MOD_ID, "electro_claw_3d"), "main");
 
     private GadgetLaserClientRenderer() {}
 
@@ -57,9 +74,12 @@ public final class GadgetLaserClientRenderer {
 
         @SubscribeEvent
         public static void onRegisterLayers(EntityRenderersEvent.RegisterLayerDefinitions event) {
+            event.registerLayerDefinition(SURYA_LAYER, SuryaProjectorModel::createBodyLayer);
             event.registerLayerDefinition(DENARI_LAYER, DenariPodModel::createBodyLayer);
             event.registerLayerDefinition(SIPHON_LAYER, SiphonTowerModel::createBodyLayer);
             event.registerLayerDefinition(SELMA_LAYER, SelmaCanisterModel::createBodyLayer);
+            event.registerLayerDefinition(KINETIC_DISC_LAYER, KineticDiscModel::createBodyLayer);
+            event.registerLayerDefinition(ELECTRO_CLAW_LAYER, ElectroClawModel::createBodyLayer);
         }
 
         @SubscribeEvent
@@ -67,12 +87,76 @@ public final class GadgetLaserClientRenderer {
             event.registerEntityRenderer(Breachable.DENARI_CONNECTOR_ENTITY.get(), DenariConnectorRenderer::new);
             event.registerEntityRenderer(Breachable.SIPHON_DISRUPTOR_ENTITY.get(), SiphonDisruptorRenderer::new);
             event.registerEntityRenderer(Breachable.SELMA_BREACHER_ENTITY.get(), SelmaBreacherRenderer::new);
+            event.registerEntityRenderer(Breachable.KINETIC_DISC_ENTITY.get(), KineticDiscRenderer::new);
+            event.registerEntityRenderer(Breachable.ELECTRO_CLAW_ENTITY.get(), ElectroClawRenderer::new);
         }
     }
+
+    private static final Set<UUID> CLIENT_POCKET_HIDDEN = new HashSet<>();
 
     @SubscribeEvent
     public static void onClientLogout(ClientPlayerNetworkEvent.LoggingOut event) {
         GadgetLaserClientState.clear();
+        CLIENT_POCKET_HIDDEN.clear();
+    }
+
+    /**
+     * Suppresses client-side sprint dust particles, fire overlays, and floor shadows
+     * for players currently hidden by the Pocket Dimension, and restores them cleanly on exit.
+     */
+    @SubscribeEvent
+    public static void onClientTickPre(ClientTickEvent.Pre event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) {
+            CLIENT_POCKET_HIDDEN.clear();
+            return;
+        }
+        for (AbstractClientPlayer other : mc.level.players()) {
+            if (other == mc.player) continue;
+            UUID id = other.getUUID();
+            if (GadgetLaserClientState.shouldHidePlayerFromLocal(mc.player, other)) {
+                other.setSprinting(false);
+                other.setInvisible(true);
+                other.clearFire();
+                CLIENT_POCKET_HIDDEN.add(id);
+            } else if (CLIENT_POCKET_HIDDEN.remove(id)) {
+                other.setInvisible(false);
+            }
+        }
+    }
+
+    /** Hides all non-player living entities (Squad Bots, Holo Decoys, Twin Shells, Mobs) inside the Pocket Dimension. */
+    @SubscribeEvent
+    public static void onRenderLivingPre(RenderLivingEvent.Pre<?, ?> event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (GadgetLaserClientState.shouldHideLivingFromLocal(mc.player, event.getEntity())) {
+            event.setCanceled(true);
+        }
+    }
+
+    /** Deep abyssal violet-black fog color while inside the in-map Pocket Dimension (100% Iris-safe). */
+    @SubscribeEvent
+    public static void onComputeFogColor(ViewportEvent.ComputeFogColor event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.player.isSpectator()) return;
+        if (!GadgetLaserClientState.isInPocketDimension(mc.player.getUUID())) return;
+        event.setRed(0.05F);
+        event.setGreen(0.015F);
+        event.setBlue(0.075F);
+    }
+
+    /** Close oppressive fog for the Captive; atmospheric dark hunter vision for the Rift Operator. */
+    @SubscribeEvent
+    public static void onRenderFog(ViewportEvent.RenderFog event) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.player.isSpectator()) return;
+        UUID localId = mc.player.getUUID();
+        if (!GadgetLaserClientState.isInPocketDimension(localId)) return;
+
+        boolean isCaptive = GadgetLaserClientState.isPocketCaptive(localId);
+        event.setNearPlaneDistance(isCaptive ? 1.2F : 4.5F);
+        event.setFarPlaneDistance(isCaptive ? 11.5F : 28.0F);
+        event.setCanceled(true);
     }
 
     @SubscribeEvent
@@ -98,16 +182,22 @@ public final class GadgetLaserClientRenderer {
         Matrix4f mat = ps.last().pose();
 
         if (!gates.isEmpty()) {
+            SuryaProjectorModel suryaModel = getOrBakeSuryaModel();
             VertexConsumer boxVc = buffer.getBuffer(RenderType.entityCutoutNoCull(SURYA_PROJECTOR_TEX));
             int light = LightTexture.FULL_BRIGHT;
             for (GadgetLaserSyncPayload.SuryaEntry g : gates) {
                 double cx = (g.minX() + g.maxX() + 1.0) * 0.5;
                 double cz = (g.minZ() + g.maxZ() + 1.0) * 0.5;
-                double yTop = g.maxY() + 0.98;
-                double yBot = g.maxY() + 0.80;
-                double hw = g.alongX() ? 0.24 : 0.14;
-                double hd = g.alongX() ? 0.14 : 0.24;
-                drawSimpleBox(boxVc, mat, cx - hw, yBot, cz - hd, cx + hw, yTop, cz + hd, light);
+                double yMount = g.maxY() + 0.96;
+                suryaModel.setupState(g.state());
+                ps.pushPose();
+                ps.translate(cx, yMount, cz);
+                if (!g.alongX()) {
+                    ps.mulPose(Axis.YP.rotationDegrees(90.0F));
+                }
+                ps.scale(-1.0F, -1.0F, 1.0F);
+                suryaModel.renderToBuffer(ps, boxVc, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+                ps.popPose();
             }
             buffer.endBatch(RenderType.entityCutoutNoCull(SURYA_PROJECTOR_TEX));
         }
@@ -266,6 +356,70 @@ public final class GadgetLaserClientRenderer {
         vc.addVertex(mat, (float) dx, (float) dy, (float) dz).setColor(255, 255, 255, 255).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(nx, ny, nz);
     }
 
+    private static SuryaProjectorModel cachedSuryaModel;
+
+    private static SuryaProjectorModel getOrBakeSuryaModel() {
+        if (cachedSuryaModel == null) {
+            cachedSuryaModel = new SuryaProjectorModel(Minecraft.getInstance().getEntityModels().bakeLayer(SURYA_LAYER));
+        }
+        return cachedSuryaModel;
+    }
+
+    public static final class SuryaProjectorModel extends Model {
+        private final ModelPart root;
+        private final ModelPart lensActive;
+        private final ModelPart lensFriendly;
+        private final ModelPart lensDisabled;
+
+        public SuryaProjectorModel(ModelPart root) {
+            super(RenderType::entityCutoutNoCull);
+            this.root = root;
+            this.lensActive = root.getChild("lens_active");
+            this.lensFriendly = root.getChild("lens_friendly");
+            this.lensDisabled = root.getChild("lens_disabled");
+        }
+
+        public static LayerDefinition createBodyLayer() {
+            MeshDefinition mesh = new MeshDefinition();
+            PartDefinition part = mesh.getRoot();
+            // Gunmetal ceiling mount + sleek emitter bar (UV zone 0..31, 0..31)
+            part.addOrReplaceChild("housing",
+                    CubeListBuilder.create()
+                            .texOffs(2, 2).addBox(-4.2F, 0.0F, -2.2F, 8.4F, 1.4F, 4.4F, CubeDeformation.NONE)
+                            .texOffs(2, 2).addBox(-3.4F, 1.4F, -1.7F, 6.8F, 1.6F, 3.4F, CubeDeformation.NONE)
+                            .texOffs(2, 2).addBox(-4.8F, 0.2F, -1.2F, 1.0F, 2.2F, 2.4F, CubeDeformation.NONE)
+                            .texOffs(2, 2).addBox(3.8F, 0.2F, -1.2F, 1.0F, 2.2F, 2.4F, CubeDeformation.NONE),
+                    PartPose.ZERO);
+            // Active red emitter bar (UV zone 32..63, 0..31)
+            part.addOrReplaceChild("lens_active",
+                    CubeListBuilder.create()
+                            .texOffs(34, 4).addBox(-2.8F, 2.9F, -1.0F, 5.6F, 0.9F, 2.0F, CubeDeformation.NONE),
+                    PartPose.ZERO);
+            // Friendly cyan emitter bar (UV zone 0..31, 32..63)
+            part.addOrReplaceChild("lens_friendly",
+                    CubeListBuilder.create()
+                            .texOffs(4, 36).addBox(-2.8F, 2.9F, -1.0F, 5.6F, 0.9F, 2.0F, CubeDeformation.NONE),
+                    PartPose.ZERO);
+            // Disabled amber emitter bar (UV zone 32..63, 32..63)
+            part.addOrReplaceChild("lens_disabled",
+                    CubeListBuilder.create()
+                            .texOffs(36, 36).addBox(-2.8F, 2.9F, -1.0F, 5.6F, 0.9F, 2.0F, CubeDeformation.NONE),
+                    PartPose.ZERO);
+            return LayerDefinition.create(mesh, 64, 64);
+        }
+
+        public void setupState(byte state) {
+            this.lensActive.visible = (state == 0);
+            this.lensFriendly.visible = (state == 1);
+            this.lensDisabled.visible = (state == 2);
+        }
+
+        @Override
+        public void renderToBuffer(PoseStack poseStack, VertexConsumer buffer, int packedLight, int packedOverlay, int color) {
+            this.root.render(poseStack, buffer, packedLight, packedOverlay, color);
+        }
+    }
+
     public static final class DenariPodModel extends Model {
         private final ModelPart root;
         private final ModelPart lensOn;
@@ -374,21 +528,35 @@ public final class GadgetLaserClientRenderer {
         public static LayerDefinition createBodyLayer() {
             MeshDefinition mesh = new MeshDefinition();
             PartDefinition part = mesh.getRoot();
+            // Dark graphite octagonal tripod base + central spire (UV zone 0..31, 0..31 & 32..63, 0..31)
             part.addOrReplaceChild("base",
                     CubeListBuilder.create()
-                            .texOffs(0, 0).addBox(-4.0F, -4.0F, -4.0F, 8.0F, 4.0F, 8.0F, CubeDeformation.NONE)
-                            .texOffs(0, 14).addBox(-2.0F, -9.0F, -2.0F, 4.0F, 5.0F, 4.0F, CubeDeformation.NONE),
+                            .texOffs(2, 2).addBox(-3.6F, -2.4F, -3.6F, 7.2F, 2.4F, 7.2F, CubeDeformation.NONE)
+                            .texOffs(2, 2).addBox(-4.4F, -1.6F, -2.2F, 8.8F, 1.6F, 4.4F, CubeDeformation.NONE)
+                            .texOffs(2, 2).addBox(-2.2F, -1.6F, -4.4F, 4.4F, 1.6F, 8.8F, CubeDeformation.NONE)
+                            .texOffs(34, 2).addBox(-2.4F, -4.4F, -2.4F, 4.8F, 2.0F, 4.8F, CubeDeformation.NONE)
+                            .texOffs(34, 2).addBox(-1.6F, -9.8F, -1.6F, 3.2F, 5.4F, 3.2F, CubeDeformation.NONE)
+                            .texOffs(34, 14).addBox(-2.6F, -9.6F, -2.6F, 5.2F, 1.0F, 5.2F, CubeDeformation.NONE),
                     PartPose.ZERO);
+            // Glowing violet plasma core (UV zone 0..31, 32..63)
             part.addOrReplaceChild("core_on",
-                    CubeListBuilder.create().texOffs(20, 14).addBox(-2.5F, -8.0F, -2.5F, 5.0F, 3.0F, 5.0F, CubeDeformation.NONE),
+                    CubeListBuilder.create()
+                            .texOffs(4, 36).addBox(-2.3F, -8.4F, -2.3F, 4.6F, 3.2F, 4.6F, CubeDeformation.NONE)
+                            .texOffs(6, 38).addBox(-2.7F, -7.6F, -1.4F, 5.4F, 1.6F, 2.8F, CubeDeformation.NONE)
+                            .texOffs(6, 38).addBox(-1.4F, -7.6F, -2.7F, 2.8F, 1.6F, 5.4F, CubeDeformation.NONE),
                     PartPose.ZERO);
+            // Offline dark core (UV zone 32..63, 32..63)
             part.addOrReplaceChild("core_off",
-                    CubeListBuilder.create().texOffs(42, 14).addBox(-2.5F, -8.0F, -2.5F, 5.0F, 3.0F, 5.0F, CubeDeformation.NONE),
+                    CubeListBuilder.create()
+                            .texOffs(36, 36).addBox(-2.3F, -8.4F, -2.3F, 4.6F, 3.2F, 4.6F, CubeDeformation.NONE),
                     PartPose.ZERO);
+            // Rotating emitter dish on top (UV zone 32..63, 0..31)
             part.addOrReplaceChild("antenna",
-                    CubeListBuilder.create().texOffs(34, 0).addBox(-3.0F, -10.5F, -1.0F, 6.0F, 1.0F, 2.0F, CubeDeformation.NONE),
+                    CubeListBuilder.create()
+                            .texOffs(34, 4).addBox(-3.4F, -11.0F, -1.0F, 6.8F, 1.1F, 2.0F, CubeDeformation.NONE)
+                            .texOffs(34, 4).addBox(-1.0F, -11.0F, -3.4F, 2.0F, 1.1F, 6.8F, CubeDeformation.NONE),
                     PartPose.ZERO);
-            return LayerDefinition.create(mesh, 64, 32);
+            return LayerDefinition.create(mesh, 64, 64);
         }
 
         public void setup(boolean disabled, boolean draining, float timeSec) {
@@ -497,6 +665,171 @@ public final class GadgetLaserClientRenderer {
             poseStack.scale(-1.0F, -1.0F, 1.0F);
             int light = entity.isStuck() ? LightTexture.FULL_BRIGHT : packedLight;
             VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(SELMA_TEX));
+            this.model.renderToBuffer(poseStack, vc, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+            poseStack.popPose();
+            super.render(entity, entityYaw, partialTick, poseStack, buffer, packedLight);
+        }
+    }
+
+    public static final class KineticDiscModel extends Model {
+        private final ModelPart root;
+
+        public KineticDiscModel(ModelPart root) {
+            super(RenderType::entityCutoutNoCull);
+            this.root = root;
+        }
+
+        public static LayerDefinition createBodyLayer() {
+            MeshDefinition mesh = new MeshDefinition();
+            PartDefinition part = mesh.getRoot();
+            part.addOrReplaceChild("disc",
+                    CubeListBuilder.create()
+                            // Armored dark obsidian octagonal core
+                            .texOffs(2, 2).addBox(-2.2F, -0.6F, -2.2F, 4.4F, 1.2F, 4.4F, CubeDeformation.NONE)
+                            // Brushed steel razor rim blades
+                            .texOffs(34, 2).addBox(-3.2F, -0.35F, -1.2F, 6.4F, 0.7F, 2.4F, CubeDeformation.NONE)
+                            .texOffs(34, 2).addBox(-1.2F, -0.35F, -3.2F, 2.4F, 0.7F, 6.4F, CubeDeformation.NONE)
+                            // Glowing cyan kinetic core & gold collar
+                            .texOffs(4, 36).addBox(-1.1F, -0.9F, -1.1F, 2.2F, 1.8F, 2.2F, CubeDeformation.NONE)
+                            .texOffs(36, 36).addBox(-1.5F, -0.75F, -1.5F, 3.0F, 1.5F, 3.0F, CubeDeformation.NONE),
+                    PartPose.ZERO);
+            return LayerDefinition.create(mesh, 64, 64);
+        }
+
+        @Override
+        public void renderToBuffer(PoseStack poseStack, VertexConsumer buffer, int packedLight, int packedOverlay, int color) {
+            this.root.render(poseStack, buffer, packedLight, packedOverlay, color);
+        }
+    }
+
+    public static final class KineticDiscRenderer extends EntityRenderer<KineticDiscEntity> {
+        private final KineticDiscModel model;
+
+        public KineticDiscRenderer(EntityRendererProvider.Context ctx) {
+            super(ctx);
+            this.model = new KineticDiscModel(ctx.bakeLayer(KINETIC_DISC_LAYER));
+        }
+
+        @Override
+        public ResourceLocation getTextureLocation(KineticDiscEntity entity) {
+            return KINETIC_DISC_TEX;
+        }
+
+        @Override
+        public void render(
+                KineticDiscEntity entity, float entityYaw, float partialTick,
+                PoseStack poseStack, MultiBufferSource buffer, int packedLight
+        ) {
+            poseStack.pushPose();
+            float spin = (entity.tickCount + partialTick) * 34.0F;
+            poseStack.mulPose(Axis.YP.rotationDegrees(spin));
+            poseStack.scale(-1.0F, -1.0F, 1.0F);
+            VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(KINETIC_DISC_TEX));
+            this.model.renderToBuffer(poseStack, vc, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
+            poseStack.popPose();
+            super.render(entity, entityYaw, partialTick, poseStack, buffer, packedLight);
+        }
+    }
+
+    public static final class ElectroClawModel extends Model {
+        private final ModelPart root;
+        private final ModelPart coreActive;
+        private final ModelPart coreArming;
+        private final ModelPart coreDisabled;
+
+        public ElectroClawModel(ModelPart root) {
+            super(RenderType::entityCutoutNoCull);
+            this.root = root;
+            this.coreActive = root.getChild("core_active");
+            this.coreArming = root.getChild("core_arming");
+            this.coreDisabled = root.getChild("core_disabled");
+        }
+
+        public static LayerDefinition createBodyLayer() {
+            MeshDefinition mesh = new MeshDefinition();
+            PartDefinition part = mesh.getRoot();
+            // Sleek cylindrical claw hub + 4 gripping prongs
+            part.addOrReplaceChild("body",
+                    CubeListBuilder.create()
+                            .texOffs(2, 2).addBox(-1.9F, -2.2F, -1.9F, 3.8F, 2.2F, 3.8F, CubeDeformation.NONE)
+                            .texOffs(34, 2).addBox(-2.2F, -2.7F, -2.2F, 4.4F, 0.7F, 4.4F, CubeDeformation.NONE)
+                            .texOffs(34, 10).addBox(-3.1F, -1.2F, -0.7F, 1.4F, 1.2F, 1.4F, CubeDeformation.NONE)
+                            .texOffs(34, 10).addBox(1.7F, -1.2F, -0.7F, 1.4F, 1.2F, 1.4F, CubeDeformation.NONE)
+                            .texOffs(34, 10).addBox(-0.7F, -1.2F, -3.1F, 1.4F, 1.2F, 1.4F, CubeDeformation.NONE)
+                            .texOffs(34, 10).addBox(-0.7F, -1.2F, 1.7F, 1.4F, 1.2F, 1.4F, CubeDeformation.NONE),
+                    PartPose.ZERO);
+            part.addOrReplaceChild("core_active",
+                    CubeListBuilder.create()
+                            .texOffs(2, 34).addBox(-1.3F, -3.5F, -1.3F, 2.6F, 1.0F, 2.6F, CubeDeformation.NONE)
+                            .texOffs(4, 36).addBox(-0.75F, -4.1F, -0.75F, 1.5F, 0.7F, 1.5F, CubeDeformation.NONE),
+                    PartPose.ZERO);
+            part.addOrReplaceChild("core_arming",
+                    CubeListBuilder.create()
+                            .texOffs(24, 34).addBox(-1.3F, -3.5F, -1.3F, 2.6F, 1.0F, 2.6F, CubeDeformation.NONE)
+                            .texOffs(26, 36).addBox(-0.75F, -4.1F, -0.75F, 1.5F, 0.7F, 1.5F, CubeDeformation.NONE),
+                    PartPose.ZERO);
+            part.addOrReplaceChild("core_disabled",
+                    CubeListBuilder.create()
+                            .texOffs(45, 34).addBox(-1.3F, -3.5F, -1.3F, 2.6F, 1.0F, 2.6F, CubeDeformation.NONE)
+                            .texOffs(47, 36).addBox(-0.75F, -4.1F, -0.75F, 1.5F, 0.7F, 1.5F, CubeDeformation.NONE),
+                    PartPose.ZERO);
+            return LayerDefinition.create(mesh, 64, 64);
+        }
+
+        public void setup(boolean armed, boolean disabled) {
+            this.coreActive.visible = armed && !disabled;
+            this.coreArming.visible = !armed && !disabled;
+            this.coreDisabled.visible = disabled;
+        }
+
+        @Override
+        public void renderToBuffer(PoseStack poseStack, VertexConsumer buffer, int packedLight, int packedOverlay, int color) {
+            this.root.render(poseStack, buffer, packedLight, packedOverlay, color);
+        }
+    }
+
+    public static final class ElectroClawRenderer extends EntityRenderer<ElectroClawEntity> {
+        private final ElectroClawModel model;
+
+        public ElectroClawRenderer(EntityRendererProvider.Context ctx) {
+            super(ctx);
+            this.model = new ElectroClawModel(ctx.bakeLayer(ELECTRO_CLAW_LAYER));
+        }
+
+        @Override
+        public ResourceLocation getTextureLocation(ElectroClawEntity entity) {
+            return ELECTRO_CLAW_TEX;
+        }
+
+        @Override
+        public void render(
+                ElectroClawEntity entity, float entityYaw, float partialTick,
+                PoseStack poseStack, MultiBufferSource buffer, int packedLight
+        ) {
+            poseStack.pushPose();
+            poseStack.translate(0.0F, 0.10F, 0.0F);
+            if (entity.isStuck()) {
+                Direction face = entity.getAttachedFace();
+                switch (face) {
+                    case DOWN  -> poseStack.mulPose(Axis.XP.rotationDegrees(180.0F));
+                    case NORTH -> poseStack.mulPose(Axis.XP.rotationDegrees(-90.0F));
+                    case SOUTH -> poseStack.mulPose(Axis.XP.rotationDegrees(90.0F));
+                    case WEST  -> poseStack.mulPose(Axis.ZP.rotationDegrees(90.0F));
+                    case EAST  -> poseStack.mulPose(Axis.ZP.rotationDegrees(-90.0F));
+                    default -> {}
+                }
+            } else {
+                float spin = (entity.tickCount + partialTick) * 26.0F;
+                poseStack.mulPose(Axis.YP.rotationDegrees(spin));
+                poseStack.mulPose(Axis.XP.rotationDegrees(spin * 0.6F));
+            }
+            poseStack.scale(-1.0F, -1.0F, 1.0F);
+
+            boolean armed = entity.isArmed();
+            boolean disabled = entity.isVisuallyDisabled();
+            this.model.setup(armed, disabled);
+            int light = disabled ? packedLight : LightTexture.FULL_BRIGHT;
+            VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(ELECTRO_CLAW_TEX));
             this.model.renderToBuffer(poseStack, vc, light, OverlayTexture.NO_OVERLAY, 0xFFFFFFFF);
             poseStack.popPose();
             super.render(entity, entityYaw, partialTick, poseStack, buffer, packedLight);

@@ -59,10 +59,14 @@ public final class GasManager {
 
     public static void clearAll(ServerLevel level) {
         CLOUDS.removeIf(c -> c.dimension.equals(level.dimension()));
+        List<GasCanisterEntity> toDiscard = new ArrayList<>();
         for (Entity e : level.getAllEntities()) {
             if (e instanceof GasCanisterEntity canister) {
-                canister.discard();
+                toDiscard.add(canister);
             }
+        }
+        for (GasCanisterEntity canister : toDiscard) {
+            canister.discard();
         }
     }
 

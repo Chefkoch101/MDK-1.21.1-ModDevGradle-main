@@ -41,7 +41,7 @@ public record MatchRosterPayload(
     }
 
     private static void writeSlots(FriendlyByteBuf buf, List<Slot> slots) {
-        int n = Math.min(slots.size(), 12);
+        int n = Math.min(slots.size(), 64);
         buf.writeVarInt(n);
         for (int i = 0; i < n; i++) {
             Slot s = slots.get(i);
@@ -54,7 +54,7 @@ public record MatchRosterPayload(
     }
 
     private static List<Slot> readSlots(FriendlyByteBuf buf) {
-        int n = Math.min(buf.readVarInt(), 12);
+        int n = Math.min(buf.readVarInt(), 64);
         List<Slot> list = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
             list.add(new Slot(

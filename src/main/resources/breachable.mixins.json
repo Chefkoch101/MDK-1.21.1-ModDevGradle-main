@@ -1,0 +1,22 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.example.breachable.mixin",
+  "plugin": "com.example.breachable.mixin.BreachMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "LeanEyePositionMixin",
+    "MedSystemLimbHitboxMixin",
+    "TaczEntityUtilMixin"
+  ],
+  "client": [
+    "LeanCameraMixin",
+    "LeanHumanoidModelMixin",
+    "LeanPlayerRendererMixin",
+    "TaczRenderHeadShotAABBMixin",
+    "BadDoctorSensitivityMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

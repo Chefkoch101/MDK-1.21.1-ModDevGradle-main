@@ -1,0 +1,8 @@
+{
+  "name": "breachable_guns.gun.mp11.name",
+  "display": "breachable_guns:mp11_display",
+  "data": "breachable_guns:mp11_data",
+  "tooltip": "breachable_guns.gun.mp11.desc",
+  "type": "smg",
+  "sort": 100
+}

@@ -20,8 +20,8 @@ public class SuryaGateData extends SavedData {
 
     public static final class GateEntry {
         public final int id;
-        @Nullable public final UUID ownerUuid;
-        public final String teamName;
+        @Nullable public UUID ownerUuid;
+        public String teamName;
         public final boolean alongX;
         public final int fixedCoord;
         public final int minH, maxH;
@@ -59,6 +59,11 @@ public class SuryaGateData extends SavedData {
             return alongX ? new BlockPos(midH, maxY, fixedCoord) : new BlockPos(fixedCoord, maxY, midH);
         }
 
+        public void setOwnerAndTeam(@Nullable UUID newOwner, String newTeam) {
+            this.ownerUuid = newOwner;
+            this.teamName = newTeam != null ? newTeam : "";
+        }
+
         public boolean contains(BlockPos pos) {
             return pos.getX() >= minX() && pos.getX() <= maxX()
                     && pos.getY() >= minY && pos.getY() <= maxY
@@ -86,6 +91,8 @@ public class SuryaGateData extends SavedData {
         setDirty();
         return entry;
     }
+
+    public void markDirty() { setDirty(); }
 
     public boolean removeGate(int id) {
         if (gates.remove(id) != null) {

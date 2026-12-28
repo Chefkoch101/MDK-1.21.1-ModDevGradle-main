@@ -1,0 +1,8 @@
+{
+  "name": "breachable_guns.gun.tgs12.name",
+  "display": "breachable_guns:tgs12_display",
+  "data": "breachable_guns:tgs12_data",
+  "tooltip": "breachable_guns.gun.tgs12.desc",
+  "type": "shotgun",
+  "sort": 110
+}

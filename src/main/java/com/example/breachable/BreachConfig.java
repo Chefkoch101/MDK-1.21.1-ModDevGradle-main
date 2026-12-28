@@ -421,7 +421,7 @@ public final class BreachConfig {
                         () -> "minecraft:dirt=10,1.0",
                         BreachConfig::isValidBlockEntry);
 
-        DAMAGE_MULTIPLIER = b.defineInRange("damageMultiplier", 1.0, 0.0, 1000.0);
+        DAMAGE_MULTIPLIER = b.defineInRange("damageMultiplier", 1.0, 0.0, 100000.0);
         DROP_BLOCKS = b.define("dropBlocks", false);
 
         b.push("calibers");
@@ -446,7 +446,7 @@ public final class BreachConfig {
                 ),
                 () -> "tacz:9mm=1.0",
                 BreachConfig::isValidPowerEntry);
-        DEFAULT_AMMO_PENETRATION = b.defineInRange("defaultAmmoPenetration", 1.0, 0.0, 100.0);
+        DEFAULT_AMMO_PENETRATION = b.defineInRange("defaultAmmoPenetration", 1.0, 0.0, 100000.0);
         AMMO_BLOCK_MULTIPLIERS = b.defineListAllowEmpty("ammoBlockMultipliers",
                 List.of(
                         "tacz:12g,#minecraft:planks=3.0",
@@ -466,23 +466,23 @@ public final class BreachConfig {
 
         b.push("wallbangs");
         ENABLE_WALLBANGS = b.define("enableWallbangs", true);
-        WALLBANG_DAMAGE_MULTIPLIER = b.defineInRange("wallDamageMultiplier", 0.6, 0.05, 2.0);
-        WALLBANG_BARRICADE_DAMAGE_MULTIPLIER = b.defineInRange("barricadeDamageMultiplier", 0.85, 0.05, 2.0);
-        WALLBANG_MAX_WALLS = b.defineInRange("maxWallsPerBullet", 2, 1, 10);
-        WALLBANG_HEADSHOT_MULTIPLIER = b.defineInRange("headshotMultiplier", 1.5, 1.0, 5.0);
+        WALLBANG_DAMAGE_MULTIPLIER = b.defineInRange("wallDamageMultiplier", 0.6, 0.0, 100000.0);
+        WALLBANG_BARRICADE_DAMAGE_MULTIPLIER = b.defineInRange("barricadeDamageMultiplier", 0.85, 0.0, 100000.0);
+        WALLBANG_MAX_WALLS = b.defineInRange("maxWallsPerBullet", 2, 1, 512);
+        WALLBANG_HEADSHOT_MULTIPLIER = b.defineInRange("headshotMultiplier", 1.5, 0.0, 100000.0);
         b.pop();
 
         b.push("explosions");
         ENABLE_EXPLOSION_BREACHING = b.define("enableExplosionBreaching", true);
         ONLY_BLOCK_BREAKING_EXPLOSIONS = b.define("onlyBlockBreakingExplosions", false);
         PREVENT_VANILLA_EXPLOSION_DESTRUCTION = b.define("preventVanillaExplosionDestruction", true);
-        MIN_EXPLOSION_RADIUS = b.defineInRange("minExplosionRadius", 0.5, 0.0, 20.0);
-        EXPLOSION_RADIUS_MULTIPLIER = b.defineInRange("explosionRadiusMultiplier", 0.35, 0.1, 5.0);
-        MAX_EXPLOSION_RADIUS = b.defineInRange("maxExplosionRadius", 3.5, 1.0, 16.0);
+        MIN_EXPLOSION_RADIUS = b.defineInRange("minExplosionRadius", 0.5, 0.0, 512.0);
+        EXPLOSION_RADIUS_MULTIPLIER = b.defineInRange("explosionRadiusMultiplier", 0.35, 0.01, 100000.0);
+        MAX_EXPLOSION_RADIUS = b.defineInRange("maxExplosionRadius", 3.5, 0.01, 512.0);
         EXPLOSION_CORE_RATIO = b.defineInRange("explosionCoreRatio", 0.45, 0.0, 1.0);
-        EXPLOSION_JAGGEDNESS_BITS = b.defineInRange("explosionJaggednessBits", 1.5, 0.0, 8.0);
-        EXPLOSION_DAMAGE_MULTIPLIER = b.defineInRange("explosionDamageMultiplier", 30.0, 1.0, 1000.0);
-        EXPLOSION_PENETRATION_PER_RADIUS = b.defineInRange("explosionPenetrationPerRadius", 0.85, 0.0, 20.0);
+        EXPLOSION_JAGGEDNESS_BITS = b.defineInRange("explosionJaggednessBits", 1.5, 0.0, 512.0);
+        EXPLOSION_DAMAGE_MULTIPLIER = b.defineInRange("explosionDamageMultiplier", 30.0, 0.0, 100000.0);
+        EXPLOSION_PENETRATION_PER_RADIUS = b.defineInRange("explosionPenetrationPerRadius", 0.85, 0.0, 100000.0);
         EXPLOSION_ENTITY_PENETRATION = b.defineListAllowEmpty("explosionEntityPenetration",
                 List.of(
                         "minecraft:tnt=5.0",
@@ -498,63 +498,63 @@ public final class BreachConfig {
         b.pop();
 
         b.push("barricades");
-        BARRICADE_MAX_WIDTH = b.defineInRange("maxWidth", 3, 1, 6);
-        BARRICADE_MAX_HEIGHT = b.defineInRange("maxHeight", 3, 1, 6);
-        BARRICADE_TICKS_PER_SLAT = b.defineInRange("ticksPerSlat", 2, 1, 20);
-        BARRICADE_MELEE_HITS = b.defineInRange("meleeHitsToBreak", 3, 1, 20);
-        BARRICADE_HP = b.defineInRange("barricadeHp", 15.0, 1.0, 500.0);
-        BARRICADE_HARDNESS = b.defineInRange("barricadeHardness", 0.5, 0.0, 50.0);
+        BARRICADE_MAX_WIDTH = b.defineInRange("maxWidth", 3, 1, 512);
+        BARRICADE_MAX_HEIGHT = b.defineInRange("maxHeight", 3, 1, 512);
+        BARRICADE_TICKS_PER_SLAT = b.defineInRange("ticksPerSlat", 2, 1, 1000000);
+        BARRICADE_MELEE_HITS = b.defineInRange("meleeHitsToBreak", 3, 1, 512);
+        BARRICADE_HP = b.defineInRange("barricadeHp", 15.0, 0.01, 100000.0);
+        BARRICADE_HARDNESS = b.defineInRange("barricadeHardness", 0.5, 0.0, 100000.0);
         BARRICADE_RETURN_ON_TEARDOWN = b.define("returnItemOnTeardown", true);
-        BARRICADE_COLLAPSE_FRACTION = b.defineInRange("collapseDestroyedFraction", 0.5, 0.1, 1.0);
-        CASTLE_MELEE_HITS = b.defineInRange("castleMeleeHitsToBreak", 9, 1, 50);
-        CASTLE_HP = b.defineInRange("castleHp", 120.0, 1.0, 2000.0);
-        CASTLE_HARDNESS = b.defineInRange("castleHardness", 4.5, 0.0, 50.0);
-        CASTLE_COLLAPSE_FRACTION = b.defineInRange("castleCollapseDestroyedFraction", 0.65, 0.1, 1.0);
+        BARRICADE_COLLAPSE_FRACTION = b.defineInRange("collapseDestroyedFraction", 0.5, 0.0, 1.0);
+        CASTLE_MELEE_HITS = b.defineInRange("castleMeleeHitsToBreak", 9, 1, 512);
+        CASTLE_HP = b.defineInRange("castleHp", 120.0, 0.01, 100000.0);
+        CASTLE_HARDNESS = b.defineInRange("castleHardness", 4.5, 0.0, 100000.0);
+        CASTLE_COLLAPSE_FRACTION = b.defineInRange("castleCollapseDestroyedFraction", 0.65, 0.0, 1.0);
         CASTLE_MELEE_CARVES_HOLES = b.define("castleMeleeCarvesHoles", false);
-        NORMAL_MELEE_POWER = b.defineInRange("normalMeleePower", 1.0, 0.1, 20.0);
-        TACZ_MELEE_POWER = b.defineInRange("taczMeleePower", 1.0, 0.1, 20.0);
-        TACZ_MELEE_RANGE = b.defineInRange("taczMeleeRange", 3.2, 1.0, 8.0);
-        MELEE_HOLE_RADIUS_BITS = b.defineInRange("meleeHoleRadiusBits", 5.5, 1.0, 12.0);
+        NORMAL_MELEE_POWER = b.defineInRange("normalMeleePower", 1.0, 0.0, 512.0);
+        TACZ_MELEE_POWER = b.defineInRange("taczMeleePower", 1.0, 0.0, 512.0);
+        TACZ_MELEE_RANGE = b.defineInRange("taczMeleeRange", 3.2, 0.01, 512.0);
+        MELEE_HOLE_RADIUS_BITS = b.defineInRange("meleeHoleRadiusBits", 5.5, 0.01, 512.0);
         b.pop();
 
         b.push("thermite");
-        THERMITE_WIDTH = b.defineInRange("width", 2, 1, 5);
-        THERMITE_HEIGHT = b.defineInRange("height", 3, 1, 5);
-        THERMITE_DEPTH = b.defineInRange("depth", 1, 1, 3);
-        THERMITE_BURN_TICKS = b.defineInRange("burnTicks", 60, 10, 200);
-        THERMITE_PENETRATION = b.defineInRange("penetration", 10.0, 0.0, 100.0);
+        THERMITE_WIDTH = b.defineInRange("width", 2, 1, 512);
+        THERMITE_HEIGHT = b.defineInRange("height", 3, 1, 512);
+        THERMITE_DEPTH = b.defineInRange("depth", 1, 1, 512);
+        THERMITE_BURN_TICKS = b.defineInRange("burnTicks", 60, 0, 1000000);
+        THERMITE_PENETRATION = b.defineInRange("penetration", 10.0, 0.0, 100000.0);
         THERMITE_BREACH_UNCONFIGURED = b.define("breachUnconfiguredBlocks", false);
-        THERMITE_ENTITY_DAMAGE = b.defineInRange("entityDamage", 10.0, 0.0, 100.0);
-        THERMITE_BORDER_CARVE_BITS = b.defineInRange("borderCarveBits", 2.5, 0.0, 6.0);
+        THERMITE_ENTITY_DAMAGE = b.defineInRange("entityDamage", 10.0, 0.0, 100000.0);
+        THERMITE_BORDER_CARVE_BITS = b.defineInRange("borderCarveBits", 2.5, 0.0, 512.0);
         b.pop();
 
         b.push("reinforcements");
-        REINFORCEMENT_WIDTH = b.defineInRange("width", 2, 1, 5);
-        REINFORCEMENT_HEIGHT = b.defineInRange("height", 3, 1, 5);
-        REINFORCEMENT_TICKS_PER_SLAT = b.defineInRange("ticksPerSlat", 2, 1, 20);
-        REINFORCEMENT_HP = b.defineInRange("hp", 500.0, 50.0, 10000.0);
-        REINFORCEMENT_HARDNESS = b.defineInRange("hardness", 8.0, 1.0, 50.0);
-        REINFORCEMENT_MAX_SOURCE_HARDNESS = b.defineInRange("maxSourceBlockHardness", 3.0, 0.5, 20.0);
+        REINFORCEMENT_WIDTH = b.defineInRange("width", 2, 1, 512);
+        REINFORCEMENT_HEIGHT = b.defineInRange("height", 3, 1, 512);
+        REINFORCEMENT_TICKS_PER_SLAT = b.defineInRange("ticksPerSlat", 2, 1, 1000000);
+        REINFORCEMENT_HP = b.defineInRange("hp", 500.0, 0.01, 100000.0);
+        REINFORCEMENT_HARDNESS = b.defineInRange("hardness", 8.0, 0.0, 100000.0);
+        REINFORCEMENT_MAX_SOURCE_HARDNESS = b.defineInRange("maxSourceBlockHardness", 3.0, 0.0, 100000.0);
         REINFORCEMENT_ALLOW_TEARDOWN = b.define("allowTeardownInSurvival", false);
         REINFORCEMENT_ALLOW_UNCONFIGURED = b.define("allowUnconfiguredWallBlocks", true);
         b.pop();
 
         b.push("bandit");
         BANDIT_ELECTRIFY_CASTLE = b.define("electrifyCastleBarricades", true);
-        BANDIT_SHOCK_DAMAGE = b.defineInRange("shockDamage", 2.0, 0.0, 20.0);
-        BANDIT_SHOCK_INTERVAL_TICKS = b.defineInRange("shockIntervalTicks", 15, 5, 60);
+        BANDIT_SHOCK_DAMAGE = b.defineInRange("shockDamage", 2.0, 0.0, 100000.0);
+        BANDIT_SHOCK_INTERVAL_TICKS = b.defineInRange("shockIntervalTicks", 15, 1, 1000000);
         BANDIT_DESTROY_THERMITE = b.define("destroyThermiteCharges", true);
         BANDIT_RETURN_ON_PICKUP = b.define("returnItemOnPickup", true);
         b.pop();
 
         b.push("sledge");
-        SLEDGE_WIDTH = b.defineInRange("wallBreachWidth", 2, 1, 4);
-        SLEDGE_HEIGHT = b.defineInRange("wallBreachHeight", 2, 1, 4);
-        SLEDGE_DEPTH = b.defineInRange("wallBreachDepth", 1, 1, 3);
-        SLEDGE_COOLDOWN_TICKS = b.defineInRange("cooldownTicks", 25, 1, 200);
-        SLEDGE_MAX_HARDNESS = b.defineInRange("maxBreakableHardness", 3.0, 0.5, 20.0);
+        SLEDGE_WIDTH = b.defineInRange("wallBreachWidth", 2, 1, 512);
+        SLEDGE_HEIGHT = b.defineInRange("wallBreachHeight", 2, 1, 512);
+        SLEDGE_DEPTH = b.defineInRange("wallBreachDepth", 1, 1, 512);
+        SLEDGE_COOLDOWN_TICKS = b.defineInRange("cooldownTicks", 25, 0, 1000000);
+        SLEDGE_MAX_HARDNESS = b.defineInRange("maxBreakableHardness", 3.0, 0.0, 100000.0);
         SLEDGE_BREAK_CASTLE = b.define("oneHitCastleBarricades", true);
-        SLEDGE_BORDER_CARVE_BITS = b.defineInRange("borderCarveBits", 2.0, 0.0, 6.0);
+        SLEDGE_BORDER_CARVE_BITS = b.defineInRange("borderCarveBits", 2.0, 0.0, 512.0);
         b.pop();
 
         b.push("verticalPlay");
@@ -568,14 +568,14 @@ public final class BreachConfig {
         b.pop();
 
         b.push("mira");
-        MIRA_WIDTH = b.defineInRange("width", 2, 1, 3);
-        MIRA_HARDNESS = b.defineInRange("hardness", 9.0, 1.0, 50.0);
-        MIRA_POP_DELAY_TICKS = b.defineInRange("popDelayTicks", 20, 1, 100);
+        MIRA_WIDTH = b.defineInRange("width", 2, 1, 512);
+        MIRA_HARDNESS = b.defineInRange("hardness", 9.0, 0.0, 100000.0);
+        MIRA_POP_DELAY_TICKS = b.defineInRange("popDelayTicks", 20, 0, 1000000);
         MIRA_ALLOW_SOFT_WALLS = b.define("allowSoftWalls", true);
         b.pop();
 
         b.push("mute");
-        MUTE_RADIUS = b.defineInRange("jammerRadius", 4.5, 1.5, 16.0);
+        MUTE_RADIUS = b.defineInRange("jammerRadius", 4.5, 0.01, 512.0);
         MUTE_FREEZE_DRONES = b.define("freezeDrones", true);
         MUTE_APPLY_STATIC_TO_PILOT = b.define("applyStaticToPilot", true);
         MUTE_BLOCK_THERMITE = b.define("blockThermitePlacement", true);
@@ -591,55 +591,55 @@ public final class BreachConfig {
         b.pop();
 
         b.push("emp");
-        EMP_RADIUS = b.defineInRange("radius", 5.5, 1.5, 20.0);
-        EMP_FUSE_TICKS = b.defineInRange("fuseTicks", 25, 1, 120);
-        EMP_DISABLE_TICKS = b.defineInRange("disableDurationTicks", 240, 20, 1200);
+        EMP_RADIUS = b.defineInRange("radius", 5.5, 0.01, 512.0);
+        EMP_FUSE_TICKS = b.defineInRange("fuseTicks", 25, 0, 1000000);
+        EMP_DISABLE_TICKS = b.defineInRange("disableDurationTicks", 240, 0, 1000000);
         EMP_DESTROY_GADGETS = b.define("destroyGadgetsInsteadOfDisable", false);
         EMP_AFFECT_DRONES = b.define("affectDrones", true);
-        EMP_DRONE_DAMAGE = b.defineInRange("droneDamage", 20.0, 0.0, 500.0);
-        EMP_COOLDOWN_TICKS = b.defineInRange("throwCooldownTicks", 20, 1, 200);
+        EMP_DRONE_DAMAGE = b.defineInRange("droneDamage", 20.0, 0.0, 100000.0);
+        EMP_COOLDOWN_TICKS = b.defineInRange("throwCooldownTicks", 20, 0, 1000000);
         b.pop();
 
         b.push("impactGrenade");
-        IMPACT_BREACH_RADIUS = b.defineInRange("breachRadiusBlocks", 1.75, 0.6, 4.5);
-        IMPACT_PENETRATION = b.defineInRange("penetration", 3.2, 0.5, 20.0);
-        IMPACT_ENTITY_DAMAGE = b.defineInRange("entityDamage", 8.0, 0.0, 100.0);
-        IMPACT_DAMAGE_RADIUS = b.defineInRange("damageRadiusBlocks", 3.2, 0.5, 12.0);
-        IMPACT_THROW_VELOCITY = b.defineInRange("throwVelocity", 1.65, 0.5, 3.5);
-        IMPACT_COOLDOWN_TICKS = b.defineInRange("throwCooldownTicks", 20, 1, 200);
+        IMPACT_BREACH_RADIUS = b.defineInRange("breachRadiusBlocks", 1.75, 0.01, 512.0);
+        IMPACT_PENETRATION = b.defineInRange("penetration", 3.2, 0.0, 100000.0);
+        IMPACT_ENTITY_DAMAGE = b.defineInRange("entityDamage", 8.0, 0.0, 100000.0);
+        IMPACT_DAMAGE_RADIUS = b.defineInRange("damageRadiusBlocks", 3.2, 0.01, 100000.0);
+        IMPACT_THROW_VELOCITY = b.defineInRange("throwVelocity", 1.65, 0.0, 512.0);
+        IMPACT_COOLDOWN_TICKS = b.defineInRange("throwCooldownTicks", 20, 0, 1000000);
         IMPACT_DESTROY_BARRICADES = b.define("destroyBarricades", true);
         IMPACT_DESTROY_CASTLE = b.define("destroyArmorPanels", true);
         IMPACT_DESTROY_GADGETS = b.define("destroyGadgets", true);
         b.pop();
 
         b.push("breachCharge");
-        BREACH_CHARGE_WIDTH = b.defineInRange("width", 2, 1, 4);
-        BREACH_CHARGE_HEIGHT = b.defineInRange("height", 3, 1, 4);
-        BREACH_CHARGE_DEPTH = b.defineInRange("depth", 1, 1, 3);
-        BREACH_CHARGE_MAX_HARDNESS = b.defineInRange("maxBreakableHardness", 3.5, 0.5, 20.0);
+        BREACH_CHARGE_WIDTH = b.defineInRange("width", 2, 1, 512);
+        BREACH_CHARGE_HEIGHT = b.defineInRange("height", 3, 1, 512);
+        BREACH_CHARGE_DEPTH = b.defineInRange("depth", 1, 1, 512);
+        BREACH_CHARGE_MAX_HARDNESS = b.defineInRange("maxBreakableHardness", 3.5, 0.0, 100000.0);
         BREACH_CHARGE_BREAK_CASTLE = b.define("breakCastleBarricades", true);
-        BREACH_CHARGE_DETONATION_DELAY_TICKS = b.defineInRange("detonationDelayTicks", 12, 1, 80);
-        BREACH_CHARGE_FRONT_DAMAGE = b.defineInRange("frontSideDamage", 4.0, 0.0, 50.0);
-        BREACH_CHARGE_BACK_DAMAGE = b.defineInRange("backSideDamage", 14.0, 0.0, 100.0);
-        BREACH_CHARGE_BORDER_CARVE_BITS = b.defineInRange("borderCarveBits", 2.0, 0.0, 6.0);
+        BREACH_CHARGE_DETONATION_DELAY_TICKS = b.defineInRange("detonationDelayTicks", 12, 0, 1000000);
+        BREACH_CHARGE_FRONT_DAMAGE = b.defineInRange("frontSideDamage", 4.0, 0.0, 100000.0);
+        BREACH_CHARGE_BACK_DAMAGE = b.defineInRange("backSideDamage", 14.0, 0.0, 100000.0);
+        BREACH_CHARGE_BORDER_CARVE_BITS = b.defineInRange("borderCarveBits", 2.0, 0.0, 512.0);
         BREACH_CHARGE_RETURN_ON_PICKUP = b.define("returnItemOnPickup", true);
         b.pop();
 
         b.push("deployableShield");
-        SHIELD_BULLET_HARDNESS = b.defineInRange("bulletHardness", 7.0, 1.0, 50.0);
-        SHIELD_EXPLOSION_HARDNESS = b.defineInRange("explosionHardness", 2.0, 0.5, 50.0);
+        SHIELD_BULLET_HARDNESS = b.defineInRange("bulletHardness", 7.0, 0.0, 100000.0);
+        SHIELD_EXPLOSION_HARDNESS = b.defineInRange("explosionHardness", 2.0, 0.0, 100000.0);
         SHIELD_RETURN_ON_PICKUP = b.define("returnItemOnPickup", true);
         b.pop();
 
         b.push("razorWire");
-        RAZOR_WIRE_MELEE_HITS = b.defineInRange("meleeHitsToBreak", 2, 1, 20);
-        RAZOR_WIRE_SLOW_AMPLIFIER = b.defineInRange("slownessAmplifier", 2, -1, 6);
+        RAZOR_WIRE_MELEE_HITS = b.defineInRange("meleeHitsToBreak", 2, 1, 512);
+        RAZOR_WIRE_SLOW_AMPLIFIER = b.defineInRange("slownessAmplifier", 2, -1, 255);
         RAZOR_WIRE_PREVENT_SPRINT = b.define("preventSprint", true);
         RAZOR_WIRE_SLOW_TEAMMATES = b.define("slowTeammates", false);
-        RAZOR_WIRE_SOUND_INTERVAL_TICKS = b.defineInRange("soundIntervalTicks", 8, 2, 40);
-        RAZOR_WIRE_SOUND_VOLUME = b.defineInRange("soundVolume", 1.15, 0.1, 3.0);
-        RAZOR_WIRE_CONTACT_DAMAGE = b.defineInRange("contactDamage", 0.0, 0.0, 10.0);
-        RAZOR_WIRE_DAMAGE_INTERVAL_TICKS = b.defineInRange("damageIntervalTicks", 20, 5, 100);
+        RAZOR_WIRE_SOUND_INTERVAL_TICKS = b.defineInRange("soundIntervalTicks", 8, 1, 1000000);
+        RAZOR_WIRE_SOUND_VOLUME = b.defineInRange("soundVolume", 1.15, 0.0, 512.0);
+        RAZOR_WIRE_CONTACT_DAMAGE = b.defineInRange("contactDamage", 0.0, 0.0, 100000.0);
+        RAZOR_WIRE_DAMAGE_INTERVAL_TICKS = b.defineInRange("damageIntervalTicks", 20, 1, 1000000);
         RAZOR_WIRE_RETURN_ON_PICKUP = b.define("returnItemOnPickup", true);
         RAZOR_WIRE_ALLOW_TACZ_MELEE = b.define("allowTaczMelee", true);
         RAZOR_WIRE_DESTROY_BY_EXPLOSIONS = b.define("destroyByExplosions", true);
@@ -649,19 +649,19 @@ public final class BreachConfig {
         b.push("entryTrap");
         ENTRY_TRAP_MOUNT_TICKS = b
                 .comment("Duration of the 2-step mounting animation in ticks before the laser arms (24 ticks = 1.2s).")
-                .defineInRange("mountAnimationTicks", 24, 0, 120);
+                .defineInRange("mountAnimationTicks", 24, 0, 1000000);
         ENTRY_TRAP_MAX_RANGE = b
                 .comment("Maximum laser beam length in blocks across doorways/windows.")
-                .defineInRange("maxLaserRangeBlocks", 3.0, 1.0, 8.0);
+                .defineInRange("maxLaserRangeBlocks", 3.0, 0.01, 512.0);
         ENTRY_TRAP_DAMAGE = b
                 .comment("Maximum explosion damage when an enemy crosses the laser (12.0 = 6 hearts; 20.0+ = lethal).")
-                .defineInRange("explosionDamage", 12.0, 1.0, 100.0);
+                .defineInRange("explosionDamage", 12.0, 0.0, 100000.0);
         ENTRY_TRAP_BLAST_RADIUS = b
                 .comment("Damage radius in blocks around the triggered trap.")
-                .defineInRange("blastRadiusBlocks", 2.8, 0.8, 8.0);
+                .defineInRange("blastRadiusBlocks", 2.8, 0.01, 512.0);
         ENTRY_TRAP_TRIGGER_DELAY_TICKS = b
                 .comment("Brief delay in ticks between laser trip click and detonation (2 ticks = 0.1s).")
-                .defineInRange("triggerDelayTicks", 2, 0, 40);
+                .defineInRange("triggerDelayTicks", 2, 0, 1000000);
         ENTRY_TRAP_SHOW_LASER = b
                 .comment("If true, permanently shows red laser dust particles across the doorway (default false = stealth like R6).")
                 .define("showLaserBeam", false);
@@ -670,7 +670,7 @@ public final class BreachConfig {
                 .define("flashLaserOnArm", true);
         ENTRY_TRAP_LASER_PARTICLE_INTERVAL = b
                 .comment("Ticks between laser beam particle refreshes (higher = fainter laser).")
-                .defineInRange("laserParticleIntervalTicks", 6, 2, 40);
+                .defineInRange("laserParticleIntervalTicks", 6, 1, 1000000);
         ENTRY_TRAP_TRIGGER_ON_MOBS = b
                 .comment("If true, mobs/animals also trigger the laser (handy for singleplayer testing).")
                 .define("triggerOnMobs", true);
@@ -688,7 +688,7 @@ public final class BreachConfig {
                 .define("breakWoodenBarricade", true);
         ENTRY_TRAP_CARVE_RADIUS = b
                 .comment("Chisel chip radius on soft walls next to the trap (0.0 = no wall carving).")
-                .defineInRange("wallCarveRadiusBlocks", 0.85, 0.0, 3.0);
+                .defineInRange("wallCarveRadiusBlocks", 0.85, 0.0, 512.0);
         ENTRY_TRAP_RETURN_ON_PICKUP = b
                 .comment("If true, Shift+Right-Clicking your own trap returns the item in Survival.")
                 .define("returnItemOnPickup", true);
@@ -697,22 +697,22 @@ public final class BreachConfig {
         b.push("reconDrone");
         DRONE_HEALTH = b
                 .comment("Health points of a Recon Drone (4.0 = 1 gunshot destroys it).")
-                .defineInRange("health", 4.0, 1.0, 100.0);
+                .defineInRange("health", 4.0, 0.01, 100000.0);
         DRONE_SPEED = b
                 .comment("Horizontal driving speed of the Recon Drone.")
-                .defineInRange("driveSpeed", 0.36, 0.1, 1.5);
+                .defineInRange("driveSpeed", 0.36, 0.0, 512.0);
         DRONE_JUMP_UP = b
                 .comment("Vertical jump impulse of the Recon Drone.")
-                .defineInRange("jumpUpImpulse", 0.52, 0.1, 1.5);
+                .defineInRange("jumpUpImpulse", 0.52, 0.0, 512.0);
         DRONE_JUMP_FORWARD = b
                 .comment("Forward boost impulse when jumping with the Recon Drone.")
-                .defineInRange("jumpForwardBoost", 0.35, 0.0, 1.5);
+                .defineInRange("jumpForwardBoost", 0.35, 0.0, 512.0);
         DRONE_JUMP_COOLDOWN_TICKS = b
                 .comment("Cooldown in ticks between drone jumps (45 ticks = 2.25s).")
-                .defineInRange("jumpCooldownTicks", 45, 5, 200);
+                .defineInRange("jumpCooldownTicks", 45, 0, 1000000);
         DRONE_MAX_PER_PLAYER = b
                 .comment("Maximum active Recon Drones per player (deploying another removes the oldest).")
-                .defineInRange("maxActivePerPlayer", 2, 1, 10);
+                .defineInRange("maxActivePerPlayer", 2, 1, 512);
         DRONE_AUTO_CONNECT_ON_THROW = b
                 .comment("If true, throwing a Recon Drone automatically switches into its camera view.")
                 .define("autoConnectOnThrow", true);
@@ -721,13 +721,13 @@ public final class BreachConfig {
                 .define("exitCameraOnPlayerDamage", true);
         DRONE_SCAN_RANGE = b
                 .comment("Maximum enemy scan range in blocks from the Recon Drone camera.")
-                .defineInRange("scanRangeBlocks", 22.0, 4.0, 64.0);
+                .defineInRange("scanRangeBlocks", 22.0, 0.01, 512.0);
         DRONE_SCAN_COOLDOWN_TICKS = b
                 .comment("Cooldown in ticks between enemy scans (60 ticks = 3s).")
-                .defineInRange("scanCooldownTicks", 60, 10, 400);
+                .defineInRange("scanCooldownTicks", 60, 0, 1000000);
         DRONE_SCAN_GLOW_TICKS = b
                 .comment("Duration in ticks that scanned enemies glow through walls (70 ticks = 3.5s).")
-                .defineInRange("scanGlowTicks", 70, 10, 300);
+                .defineInRange("scanGlowTicks", 70, 0, 1000000);
         DRONE_SCAN_MOBS = b
                 .comment("If true, drone scan also marks mobs (great for singleplayer testing).")
                 .define("scanMobs", true);
@@ -742,40 +742,40 @@ public final class BreachConfig {
                 .define("returnItemOnPickup", true);
         DRONE_THROW_VELOCITY = b
                 .comment("Forward toss speed when throwing a Recon Drone.")
-                .defineInRange("throwVelocity", 0.95, 0.3, 2.5);
+                .defineInRange("throwVelocity", 0.95, 0.0, 512.0);
         b.pop();
 
         b.push("matchEngine");
         MATCH_CHOOSING_SECONDS = b
                 .comment("Choosing phase duration in seconds before each round to pick kits & spawns (0 = disabled).")
-                .defineInRange("choosingDurationSeconds", 15, 0, 120);
+                .defineInRange("choosingDurationSeconds", 15, 0, 1000000);
         MATCH_PREP_SECONDS = b
                 .comment("Prep phase duration in seconds (defenders fortify, attackers frozen at spawn with drones).")
-                .defineInRange("prepDurationSeconds", 35, 0, 300);
+                .defineInRange("prepDurationSeconds", 35, 0, 1000000);
         MATCH_ACTION_SECONDS = b
                 .comment("Action phase duration in seconds.")
-                .defineInRange("actionDurationSeconds", 180, 30, 900);
+                .defineInRange("actionDurationSeconds", 180, 0, 1000000);
         MATCH_DEFUSE_TIMER_SECONDS = b
                 .comment("Countdown in seconds after the Defuser is planted.")
-                .defineInRange("defuseTimerSeconds", 45, 10, 180);
+                .defineInRange("defuseTimerSeconds", 45, 0, 1000000);
         MATCH_ROUND_END_SECONDS = b
                 .comment("Delay in seconds between rounds before automatic map reset and next round.")
-                .defineInRange("roundEndSeconds", 6, 2, 30);
+                .defineInRange("roundEndSeconds", 6, 0, 1000000);
         MATCH_PLANT_TICKS = b
                 .comment("Ticks required to hold Right-Click to plant the Defuser (80 ticks = 4 seconds).")
-                .defineInRange("plantTimeTicks", 80, 20, 300);
+                .defineInRange("plantTimeTicks", 80, 0, 1000000);
         MATCH_DEFUSE_TICKS = b
                 .comment("Ticks required for a defender to hold Right-Click on the Defuser to disarm it (100 ticks = 5 seconds).")
-                .defineInRange("defuseTimeTicks", 100, 20, 300);
+                .defineInRange("defuseTimeTicks", 100, 0, 1000000);
         MATCH_ROUNDS_TO_WIN = b
                 .comment("Number of round wins required to win the match (e.g. 4 = First to 4).")
-                .defineInRange("roundsToWin", 4, 1, 30);
+                .defineInRange("roundsToWin", 4, 1, 512);
         MATCH_SWAP_AFTER_ROUNDS = b
                 .comment("Swap Attackers and Defenders every X rounds (0 = no side swap).")
-                .defineInRange("swapSidesAfterRounds", 3, 0, 30);
+                .defineInRange("swapSidesAfterRounds", 3, 0, 512);
         MATCH_DEFAULT_SITE_RADIUS = b
                 .comment("Default radius in blocks when adding a Plant Site (A/B).")
-                .defineInRange("defaultSiteRadiusBlocks", 4.5, 2.0, 20.0);
+                .defineInRange("defaultSiteRadiusBlocks", 4.5, 0.01, 512.0);
         MATCH_AUTO_RESET_MAP = b
                 .comment("If true, automatically runs /breach reset between rounds and on match stop.")
                 .define("autoResetMapEachRound", true);
@@ -802,45 +802,45 @@ public final class BreachConfig {
         b.push("teamLeader");
         SQUAD_DEFAULT_COUNT = b
                 .comment("Default number of AI tactical squad minions spawned by the Team Leader Banner.")
-                .defineInRange("defaultSquadSize", 3, 1, 5);
+                .defineInRange("defaultSquadSize", 3, 1, 512);
         SQUAD_MAX_COUNT = b
                 .comment("Maximum configurable squad minions per Team Leader.")
-                .defineInRange("maxSquadSize", 5, 1, 8);
+                .defineInRange("maxSquadSize", 5, 1, 512);
         SQUAD_BOT_HP = b
                 .comment("Max health of each Team Leader squad minion (20.0 = 10 hearts, identical to players).")
-                .defineInRange("minionMaxHealth", 20.0, 6.0, 100.0);
+                .defineInRange("minionMaxHealth", 20.0, 0.01, 100000.0);
         SQUAD_DETECT_RANGE = b
                 .comment("Detection and engagement range in blocks for squad minions.")
-                .defineInRange("detectRangeBlocks", 30.0, 8.0, 64.0);
+                .defineInRange("detectRangeBlocks", 30.0, 0.01, 512.0);
         SQUAD_ACCURACY_MULTIPLIER = b
                 .comment("Higher values make squad minions shoot tighter bursts (1.0 = balanced human-like aim).")
-                .defineInRange("accuracyMultiplier", 1.0, 0.25, 3.0);
+                .defineInRange("accuracyMultiplier", 1.0, 0.0, 100000.0);
         SQUAD_DAMAGE_MULTIPLIER = b
                 .comment("Multiplier applied to squad minion bullet damage.")
-                .defineInRange("damageMultiplier", 0.75, 0.1, 3.0);
+                .defineInRange("damageMultiplier", 0.75, 0.0, 100000.0);
         SQUAD_DEPLOY_COOLDOWN_TICKS = b
                 .comment("Cooldown in ticks before a Team Leader can re-deploy a fresh squad (200 ticks = 10s).")
-                .defineInRange("deployCooldownTicks", 200, 0, 2400);
+                .defineInRange("deployCooldownTicks", 200, 0, 1000000);
         SQUAD_TARGET_HOSTILE_MOBS = b
                 .comment("If true, squad minions also engage hostile mobs (useful for singleplayer testing).")
                 .define("targetHostileMobs", true);
         b.pop();
 
         b.push("foamLauncher");
-        FOAM_BLOB_RADIUS = b.defineInRange("blobRadiusBlocks", 1.1, 0.4, 3.0);
-        FOAM_HP = b.defineInRange("foamHp", 18.0, 1.0, 500.0);
-        FOAM_HARDNESS = b.defineInRange("foamHardness", 0.5, 0.0, 50.0);
-        FOAM_COOLDOWN_TICKS = b.defineInRange("cooldownTicks", 12, 1, 200);
-        FOAM_ENTITY_SLOW_TICKS = b.defineInRange("entitySlowTicks", 60, 0, 400);
+        FOAM_BLOB_RADIUS = b.defineInRange("blobRadiusBlocks", 1.1, 0.01, 512.0);
+        FOAM_HP = b.defineInRange("foamHp", 18.0, 0.01, 100000.0);
+        FOAM_HARDNESS = b.defineInRange("foamHardness", 0.5, 0.0, 100000.0);
+        FOAM_COOLDOWN_TICKS = b.defineInRange("cooldownTicks", 12, 0, 1000000);
+        FOAM_ENTITY_SLOW_TICKS = b.defineInRange("entitySlowTicks", 60, 0, 1000000);
         b.pop();
 
         b.push("pulseSensor");
-        PULSE_RANGE = b.defineInRange("rangeBlocks", 14.0, 3.0, 48.0);
-        PULSE_SCAN_INTERVAL_TICKS = b.defineInRange("scanIntervalTicks", 10, 2, 60);
+        PULSE_RANGE = b.defineInRange("rangeBlocks", 14.0, 0.01, 512.0);
+        PULSE_SCAN_INTERVAL_TICKS = b.defineInRange("scanIntervalTicks", 10, 1, 1000000);
         PULSE_DETECT_MOBS = b.define("detectMobs", true);
         PULSE_DETECT_SAME_TEAM = b.define("detectSameTeam", false);
         PULSE_SHARE_WITH_TEAM = b.define("sharePingsWithTeam", true);
-        PULSE_TEAM_SHARE_RANGE = b.defineInRange("teamShareRangeBlocks", 24.0, 4.0, 128.0);
+        PULSE_TEAM_SHARE_RANGE = b.defineInRange("teamShareRangeBlocks", 24.0, 0.01, 512.0);
         PULSE_JAMMED_BY_MUTE = b.define("jammedBySignalJammer", true);
         PULSE_AUDIBLE_HUM = b.define("audibleHum", true);
         b.pop();
@@ -848,19 +848,19 @@ public final class BreachConfig {
         b.push("tacticalScanner");
         SCANNER_RANGE = b
                 .comment("Maximum line-of-sight scan distance in blocks.")
-                .defineInRange("rangeBlocks", 32.0, 6.0, 96.0);
+                .defineInRange("rangeBlocks", 32.0, 0.01, 512.0);
         SCANNER_FOV_HALF_ANGLE = b
                 .comment("Field-of-view cone half-angle in degrees.")
-                .defineInRange("fovHalfAngleDegrees", 42.0, 10.0, 75.0);
+                .defineInRange("fovHalfAngleDegrees", 42.0, 1.0, 180.0);
         SCANNER_UPDATE_INTERVAL_TICKS = b
                 .comment("Server ticks between target intel updates (4 ticks = 5 updates/sec).")
-                .defineInRange("updateIntervalTicks", 4, 2, 60);
+                .defineInRange("updateIntervalTicks", 4, 1, 1000000);
         SCANNER_DRAIN_PER_SECOND = b
                 .comment("Battery percentage drained per second while scanning (10.0 = 10s full charge).")
-                .defineInRange("batteryDrainPerSecond", 10.0, 0.5, 50.0);
+                .defineInRange("batteryDrainPerSecond", 10.0, 0.01, 100000.0);
         SCANNER_RECHARGE_PER_SECOND = b
                 .comment("Battery percentage recharged per second when idle.")
-                .defineInRange("batteryRechargePerSecond", 12.5, 0.5, 100.0);
+                .defineInRange("batteryRechargePerSecond", 12.5, 0.01, 100000.0);
         SCANNER_DETECT_MOBS = b
                 .comment("If true, scans mobs as well as players (useful for singleplayer testing).")
                 .define("detectMobs", true);
@@ -875,22 +875,22 @@ public final class BreachConfig {
         b.push("signalHacker");
         SIGNAL_HACKER_HACK_TICKS = b
                 .comment("Channeling time in ticks to send the phone hack (50 ticks = 2.5s).")
-                .defineInRange("hackChannelTicks", 50, 20, 160);
+                .defineInRange("hackChannelTicks", 50, 0, 1000000);
         SIGNAL_HACKER_COOLDOWN_TICKS = b
                 .comment("Cooldown in ticks after a successful Signal Hacker call (600 ticks = 30s).")
-                .defineInRange("cooldownTicks", 600, 20, 6000);
+                .defineInRange("cooldownTicks", 600, 0, 1000000);
         SIGNAL_HACKER_FAIL_COOLDOWN_TICKS = b
                 .comment("Delay in ticks after a failed/cancelled/jammed Signal Hacker attempt (200 ticks = 10s).")
-                .defineInRange("failedCooldownTicks", 200, 0, 1200);
+                .defineInRange("failedCooldownTicks", 200, 0, 1000000);
         SIGNAL_HACKER_RING_TICKS = b
                 .comment("How long enemy devices ring in ticks before overloading (180 ticks = 9s).")
-                .defineInRange("ringDurationTicks", 180, 40, 600);
+                .defineInRange("ringDurationTicks", 180, 0, 1000000);
         SIGNAL_HACKER_SILENCE_TICKS = b
                 .comment("How long a targeted player must hold Sneak & stand still to reject the call (35 ticks = 1.75s).")
-                .defineInRange("silenceHoldTicks", 35, 10, 160);
+                .defineInRange("silenceHoldTicks", 35, 0, 1000000);
         SIGNAL_HACKER_OVERLOAD_DAMAGE = b
                 .comment("Explosion damage dealt if the target fails to reject the call in time (4.0 = 2 hearts; 0 = disabled).")
-                .defineInRange("overloadExplosionDamage", 4.0, 0.0, 40.0);
+                .defineInRange("overloadExplosionDamage", 4.0, 0.0, 100000.0);
         SIGNAL_HACKER_BLOCKED_BY_MUTE = b
                 .comment("If true, standing inside an RF Signal Jammer blocks/silences incoming calls.")
                 .define("blockedBySignalJammer", true);
@@ -899,46 +899,46 @@ public final class BreachConfig {
         b.push("clusterCharge");
         CLUSTER_DRILL_TICKS = b
                 .comment("Drilling warning delay in ticks before the first puck launches (30 ticks = 1.5s).")
-                .defineInRange("drillTicks", 30, 10, 120);
+                .defineInRange("drillTicks", 30, 0, 1000000);
         CLUSTER_PUCK_COUNT = b
                 .comment("Number of bouncy sub-grenades fired per Cluster Charge.")
-                .defineInRange("puckCount", 5, 1, 10);
+                .defineInRange("puckCount", 5, 1, 512);
         CLUSTER_FIRE_INTERVAL_TICKS = b
                 .comment("Ticks between each fired sub-grenade (6 ticks = 0.3s).")
-                .defineInRange("fireIntervalTicks", 6, 2, 30);
+                .defineInRange("fireIntervalTicks", 6, 1, 1000000);
         CLUSTER_PUCK_FUSE_TICKS = b
                 .comment("Fuse timer in ticks after each puck launches (22 ticks = 1.1s).")
-                .defineInRange("puckFuseTicks", 22, 8, 100);
+                .defineInRange("puckFuseTicks", 22, 0, 1000000);
         CLUSTER_PUCK_DAMAGE = b
                 .comment("Max explosion damage per cluster puck (10.0 = 5 hearts).")
-                .defineInRange("puckDamage", 10.0, 1.0, 60.0);
+                .defineInRange("puckDamage", 10.0, 0.0, 100000.0);
         CLUSTER_PUCK_RADIUS = b
                 .comment("Blast & gadget-destruction radius per puck in blocks.")
-                .defineInRange("puckBlastRadius", 3.2, 1.0, 8.0);
+                .defineInRange("puckBlastRadius", 3.2, 0.01, 512.0);
         CLUSTER_LAUNCH_SPEED = b
                 .comment("Launch velocity of each cluster puck out of the wall/floor.")
-                .defineInRange("launchSpeed", 0.72, 0.2, 2.0);
+                .defineInRange("launchSpeed", 0.72, 0.0, 512.0);
         CLUSTER_MAX_HARDNESS = b
                 .comment("Maximum block hardness that a Cluster Charge can drill through.")
-                .defineInRange("maxWallHardness", 3.0, 0.5, 20.0);
+                .defineInRange("maxWallHardness", 3.0, 0.0, 100000.0);
         CLUSTER_ALLOW_CASTLE = b
                 .comment("If true, Cluster Charges can drill through Armored Barricades.")
                 .define("allowOnArmoredBarricades", true);
         CLUSTER_CARVE_RADIUS = b
                 .comment("Small Chisels & Bits chip radius per puck detonation (0.0 = no carving).")
-                .defineInRange("wallCarveRadius", 0.75, 0.0, 2.5);
+                .defineInRange("wallCarveRadius", 0.75, 0.0, 512.0);
         b.pop();
 
         b.push("stickyCam");
         STICKY_CAM_HEALTH = b
                 .comment("Health points of a placed Sticky Recon Cam (2.0 = 1 gunshot destroys it).")
-                .defineInRange("health", 2.0, 1.0, 40.0);
+                .defineInRange("health", 2.0, 0.01, 100000.0);
         STICKY_CAM_MAX_PER_PLAYER = b
                 .comment("Maximum active Sticky Recon Cams per player.")
-                .defineInRange("maxActivePerPlayer", 3, 1, 10);
+                .defineInRange("maxActivePerPlayer", 3, 1, 512);
         STICKY_CAM_THROW_VELOCITY = b
                 .comment("Throw speed of the Sticky Recon Cam.")
-                .defineInRange("throwVelocity", 1.35, 0.4, 3.0);
+                .defineInRange("throwVelocity", 1.35, 0.0, 512.0);
         STICKY_CAM_RETURN_ON_PICKUP = b
                 .comment("If true, Shift+Right-Clicking your own Sticky Cam picks it back up.")
                 .define("returnItemOnPickup", true);
@@ -947,19 +947,19 @@ public final class BreachConfig {
         b.push("toxicGas");
         GAS_THROW_VELOCITY = b
                 .comment("Throw speed of the Toxic Gas Canister.")
-                .defineInRange("throwVelocity", 1.2, 0.4, 3.0);
+                .defineInRange("throwVelocity", 1.2, 0.0, 512.0);
         GAS_RADIUS = b
                 .comment("Radius of the toxic gas cloud in blocks.")
-                .defineInRange("cloudRadiusBlocks", 3.8, 1.5, 10.0);
+                .defineInRange("cloudRadiusBlocks", 3.8, 0.01, 512.0);
         GAS_DURATION_TICKS = b
                 .comment("Duration of the toxic gas cloud in ticks (200 ticks = 10s).")
-                .defineInRange("cloudDurationTicks", 200, 40, 1200);
+                .defineInRange("cloudDurationTicks", 200, 0, 1000000);
         GAS_DAMAGE_PER_TICK = b
                 .comment("Damage dealt per damage interval inside the gas cloud.")
-                .defineInRange("damagePerPulse", 2.5, 0.0, 20.0);
+                .defineInRange("damagePerPulse", 2.5, 0.0, 100000.0);
         GAS_DAMAGE_INTERVAL_TICKS = b
                 .comment("Server ticks between gas damage pulses (15 ticks = 0.75s).")
-                .defineInRange("damageIntervalTicks", 15, 4, 60);
+                .defineInRange("damageIntervalTicks", 15, 1, 1000000);
         GAS_IMMUNE_OWNER = b
                 .comment("If true, the player who threw the gas canister is immune to their own gas.")
                 .define("ownerImmune", true);
@@ -974,43 +974,43 @@ public final class BreachConfig {
         b.push("demolitionDrone");
         DEMO_DRONE_HEALTH = b
                 .comment("Health points of an un-armed Demolition Drone (4.0 = 1 gunshot destroys it before arming).")
-                .defineInRange("health", 4.0, 1.0, 40.0);
+                .defineInRange("health", 4.0, 0.01, 100000.0);
         DEMO_DRONE_SPEED = b
                 .comment("Driving speed of the Demolition Drone.")
-                .defineInRange("driveSpeed", 0.40, 0.1, 1.5);
+                .defineInRange("driveSpeed", 0.40, 0.0, 512.0);
         DEMO_DRONE_DRIVE_TICKS = b
                 .comment("Maximum driving time in ticks before auto-arming (200 ticks = 10s).")
-                .defineInRange("driveDurationTicks", 200, 40, 1200);
+                .defineInRange("driveDurationTicks", 200, 0, 1000000);
         DEMO_DRONE_FUSE_TICKS = b
                 .comment("Armored countdown fuse in ticks after anchoring (60 ticks = 3s).")
-                .defineInRange("armedFuseTicks", 60, 20, 200);
+                .defineInRange("armedFuseTicks", 60, 0, 1000000);
         DEMO_DRONE_BREACH_RADIUS = b
                 .comment("Soft-wall destruction radius in blocks.")
-                .defineInRange("breachRadiusBlocks", 2.3, 1.0, 6.0);
+                .defineInRange("breachRadiusBlocks", 2.3, 0.01, 512.0);
         DEMO_DRONE_DAMAGE_RADIUS = b
                 .comment("Player damage and defender-gadget destruction radius in blocks.")
-                .defineInRange("damageRadiusBlocks", 4.5, 1.5, 10.0);
+                .defineInRange("damageRadiusBlocks", 4.5, 0.01, 100000.0);
         DEMO_DRONE_DAMAGE = b
                 .comment("Maximum explosion damage dealt at point blank (18.0 = 9 hearts).")
-                .defineInRange("explosionDamage", 18.0, 1.0, 100.0);
+                .defineInRange("explosionDamage", 18.0, 0.0, 100000.0);
         DEMO_DRONE_MAX_HARDNESS = b
                 .comment("Maximum wall hardness breached by the Demolition Drone (cannot breach steel reinforcements).")
-                .defineInRange("maxBreakableHardness", 3.5, 0.5, 20.0);
+                .defineInRange("maxBreakableHardness", 3.5, 0.0, 100000.0);
         b.pop();
 
         b.push("holographicDecoy");
         HOLO_DECOY_SPEED = b
                 .comment("Walking speed of the Holographic Decoy (0.24 = realistic player pace).")
-                .defineInRange("walkSpeed", 0.24, 0.08, 0.8);
+                .defineInRange("walkSpeed", 0.24, 0.0, 512.0);
         HOLO_DECOY_DURATION_TICKS = b
                 .comment("Maximum active duration in ticks before dissolving (300 ticks = 15s).")
-                .defineInRange("durationTicks", 300, 40, 1200);
+                .defineInRange("durationTicks", 300, 0, 1000000);
         HOLO_DECOY_CANCEL_COOLDOWN_TICKS = b
                 .comment("Recharge cooldown in ticks when safely deactivated via SHIFT (240 ticks = 12s).")
-                .defineInRange("cancelCooldownTicks", 240, 20, 2400);
+                .defineInRange("cancelCooldownTicks", 240, 0, 1000000);
         HOLO_DECOY_DESTROY_COOLDOWN_TICKS = b
                 .comment("Recharge cooldown in ticks when shot or destroyed by a jammer/shock (600 ticks = 30s).")
-                .defineInRange("destroyCooldownTicks", 600, 20, 3600);
+                .defineInRange("destroyCooldownTicks", 600, 0, 1000000);
         HOLO_DECOY_DESTROY_ON_MUTE = b
                 .comment("If true, walking into an RF Signal Jammer shatters the hologram.")
                 .define("destroyOnJammer", true);
@@ -1022,24 +1022,24 @@ public final class BreachConfig {
         b.push("rappelHook");
         RAPPEL_MAX_RANGE = b
                 .comment("Maximum block reach when firing the rappel anchor onto a wall or roof edge.")
-                .defineInRange("maxAttachRangeBlocks", 20.0, 4.0, 48.0);
+                .defineInRange("maxAttachRangeBlocks", 20.0, 0.01, 512.0);
         RAPPEL_MAX_ROPE_LENGTH = b
                 .comment("Maximum rope length in blocks from anchor to rappelling player.")
-                .defineInRange("maxRopeLengthBlocks", 24, 6, 64);
+                .defineInRange("maxRopeLengthBlocks", 24, 0, 512);
         RAPPEL_CLIMB_SPEED = b
                 .comment("Vertical climbing/descending speed along the wall.")
-                .defineInRange("climbSpeed", 0.24, 0.08, 0.65);
+                .defineInRange("climbSpeed", 0.24, 0.0, 512.0);
         RAPPEL_STRAFE_SPEED = b
                 .comment("Lateral swinging speed left/right along the wall.")
-                .defineInRange("strafeSpeed", 0.20, 0.05, 0.55);
+                .defineInRange("strafeSpeed", 0.20, 0.0, 512.0);
         RAPPEL_MAX_SWING_BLOCKS = b
                 .comment("Maximum horizontal swing distance from the anchor line.")
-                .defineInRange("maxSwingBlocks", 4.5, 1.0, 12.0);
+                .defineInRange("maxSwingBlocks", 4.5, 0.0, 512.0);
         b.pop();
 
         b.push("mapReset");
         ENABLE_AUTO_RESET_TRACKING = b.define("enableAutoResetTracking", true);
-        RESET_MAX_TRACKED_BLOCKS = b.defineInRange("maxTrackedBlocks", 50000, 1000, 500000);
+        RESET_MAX_TRACKED_BLOCKS = b.defineInRange("maxTrackedBlocks", 50000, 100, 10000000);
         b.pop();
 
         b.push("realisticReload");
@@ -1056,7 +1056,7 @@ public final class BreachConfig {
                 () -> "tacz:m870",
                 BreachConfig::isValidResourceLocation);
         REALISTIC_RELOAD_FORCED_GUNS = b.defineListAllowEmpty("forcedMagGunIds",
-                List.of("tacz:aa12"),
+                List.of("tacz:aa12", "breachable_guns:tgs12"),
                 () -> "tacz:aa12",
                 BreachConfig::isValidResourceLocation);
         REALISTIC_RELOAD_LOG_EVENTS = b.define("logReloadEvents", false);
@@ -1065,25 +1065,25 @@ public final class BreachConfig {
         b.push("chiselsAndBits");
         ENABLE_CHISEL_HOLES = b.define("enableChiselHoles", true);
         CANCEL_BULLET_HOLE_ON_CARVE = b.define("cancelBulletHoleOnCarve", true);
-        MIN_HOLE_RADIUS = b.defineInRange("minHoleRadius", 1.5, 0.5, 8.0);
-        MAX_HOLE_RADIUS = b.defineInRange("maxHoleRadius", 6.0, 1.0, 16.0);
-        CARVE_DEPTH_BITS = b.defineInRange("carveDepthBits", 16, 1, 32);
-        COLLAPSE_THRESHOLD = b.defineInRange("collapseThreshold", 0.15, 0.0, 0.9);
+        MIN_HOLE_RADIUS = b.defineInRange("minHoleRadius", 1.5, 0.01, 512.0);
+        MAX_HOLE_RADIUS = b.defineInRange("maxHoleRadius", 6.0, 0.01, 512.0);
+        CARVE_DEPTH_BITS = b.defineInRange("carveDepthBits", 16, 1, 512);
+        COLLAPSE_THRESHOLD = b.defineInRange("collapseThreshold", 0.15, 0.0, 1.0);
         b.pop();
 
         b.push("twinShell");
         TWIN_SHELL_HEALTH = b
                 .comment("Max HP of a parked Twin-Shell backup android.")
-                .defineInRange("health", 20.0, 4.0, 100.0);
+                .defineInRange("health", 20.0, 0.01, 100000.0);
         TWIN_SHELL_SHIELD_DOT = b
                 .comment("Dot-product threshold for the front bulletproof shield (0.35 = ~140-deg front arc).")
-                .defineInRange("frontShieldArcDot", 0.35, 0.0, 0.95);
+                .defineInRange("frontShieldArcDot", 0.35, 0.0, 1.0);
         TWIN_SHELL_SWAP_TICKS = b
                 .comment("Channeling time in ticks to transfer into the backup shell (32 = 1.6s).")
-                .defineInRange("swapChannelTicks", 32, 10, 120);
+                .defineInRange("swapChannelTicks", 32, 0, 1000000);
         TWIN_SHELL_SWAP_COOLDOWN_TICKS = b
                 .comment("Cooldown in ticks after swapping shells (80 = 4s).")
-                .defineInRange("swapCooldownTicks", 80, 10, 600);
+                .defineInRange("swapCooldownTicks", 80, 0, 1000000);
         TWIN_SHELL_SEPARATE_HEALTH = b
                 .comment("If true, each shell tracks its own vanilla & MedSystem health pool.")
                 .define("separateHealthPerShell", true);
@@ -1107,16 +1107,16 @@ public final class BreachConfig {
                 .defineListAllowEmpty("extraAllowedPistols", List.of(), () -> "tacz:glock_17", BreachConfig::isValidResourceLocation);
         SILENT_STEP_DRAIN_PER_SECOND = b
                 .comment("Energy percentage drained per second while Silent Step is active.")
-                .defineInRange("drainPerSecond", 10.0, 1.0, 50.0);
+                .defineInRange("drainPerSecond", 10.0, 0.01, 100000.0);
         SILENT_STEP_RECHARGE_PER_SECOND = b
                 .comment("Energy percentage recharged per second while inactive.")
-                .defineInRange("rechargePerSecond", 8.0, 1.0, 50.0);
+                .defineInRange("rechargePerSecond", 8.0, 0.01, 100000.0);
         SILENT_STEP_MIN_CHARGE_PERCENT = b
                 .comment("Minimum energy percentage required to activate Silent Step.")
-                .defineInRange("minActivatePercent", 20.0, 5.0, 90.0);
+                .defineInRange("minActivatePercent", 20.0, 0.0, 100.0);
         SILENT_STEP_SPEED_AMPLIFIER = b
                 .comment("Speed potion amplifier during Silent Step (0 = Speed I, -1 = disabled).")
-                .defineInRange("speedAmplifier", 0, -1, 3);
+                .defineInRange("speedAmplifier", 0, -1, 255);
         SILENT_STEP_MUTE_RAZOR_WIRE = b
                 .comment("If true, Silent Step suppresses razor wire metallic rattling.")
                 .define("muteRazorWireSound", true);
@@ -1128,22 +1128,22 @@ public final class BreachConfig {
                 .define("interrogationPingOnKill", true);
         SILENT_STEP_INTERROGATION_RANGE = b
                 .comment("Maximum distance in blocks for a Silent Step kill to trigger an intel ping.")
-                .defineInRange("interrogationRangeBlocks", 8.0, 2.0, 32.0);
+                .defineInRange("interrogationRangeBlocks", 8.0, 0.01, 512.0);
         SILENT_STEP_INTERROGATION_GLOW_TICKS = b
                 .comment("Glow duration in ticks for enemies revealed by an interrogation ping (80 = 4s).")
-                .defineInRange("interrogationGlowTicks", 80, 20, 300);
+                .defineInRange("interrogationGlowTicks", 80, 0, 1000000);
         b.pop();
 
         b.push("footprintVisor");
         VISOR_FOOTPRINT_LIFETIME_SECONDS = b
                 .comment("How long enemy footprints remain visible on the floor in seconds (45s default).")
-                .defineInRange("footprintLifetimeSeconds", 45, 5, 180);
+                .defineInRange("footprintLifetimeSeconds", 45, 0, 1000000);
         VISOR_RANGE = b
                 .comment("Maximum visibility distance in blocks for footprints while the visor is active.")
-                .defineInRange("viewRangeBlocks", 22.0, 5.0, 64.0);
+                .defineInRange("viewRangeBlocks", 22.0, 0.01, 512.0);
         VISOR_STEP_SPACING = b
                 .comment("Minimum horizontal distance in blocks between recorded footprints.")
-                .defineInRange("stepSpacingBlocks", 0.85, 0.35, 2.5);
+                .defineInRange("stepSpacingBlocks", 0.85, 0.01, 512.0);
         VISOR_SHOW_TEAMMATES = b
                 .comment("If false, hides footprints left by teammates on the same scoreboard team.")
                 .define("showTeammatePrints", false);
@@ -1152,7 +1152,7 @@ public final class BreachConfig {
                 .define("detectMobs", true);
         VISOR_DAMAGE_STATIC_TICKS = b
                 .comment("Duration in ticks of purple static distortion when taking damage with the visor active (30 = 1.5s).")
-                .defineInRange("damageStaticTicks", 30, 0, 120);
+                .defineInRange("damageStaticTicks", 30, 0, 1000000);
         VISOR_JAMMED_BY_MUTE = b
                 .comment("If true, RF Signal Jammers scramble the footprint visor with static.")
                 .define("jammedBySignalJammer", true);

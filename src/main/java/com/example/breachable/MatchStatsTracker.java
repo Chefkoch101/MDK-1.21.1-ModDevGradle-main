@@ -4,7 +4,10 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
@@ -55,11 +58,28 @@ public final class MatchStatsTracker {
         long lastTick = 0L;
     }
 
+    private static final class HitContext {
+        String weaponHint;
+        boolean headshot;
+        boolean wallbang;
+        long tick;
+
+        HitContext(String weaponHint, boolean headshot, boolean wallbang, long tick) {
+            this.weaponHint = weaponHint;
+            this.headshot = headshot;
+            this.wallbang = wallbang;
+            this.tick = tick;
+        }
+    }
+
+    public record KillCause(String weaponLabel, boolean headshot, boolean wallbang) {}
+
     public record KillOutcome(@Nullable String killerName, String killerTeam, List<String> assistNames) {}
 
     private static final Map<UUID, StatEntry> MATCH_STATS = new HashMap<>();
     private static final Map<UUID, StatEntry> ROUND_STATS = new HashMap<>();
     private static final Map<UUID, Map<UUID, HitRecord>> DAMAGE_HISTORY = new HashMap<>();
+    private static final Map<UUID, HitContext> LAST_HIT_CONTEXT = new HashMap<>();
 
     private static final Comparator<StatEntry> RANK_ORDER = Comparator
             .comparingInt((StatEntry s) -> s.score).reversed()
@@ -74,12 +94,14 @@ public final class MatchStatsTracker {
         MATCH_STATS.clear();
         ROUND_STATS.clear();
         DAMAGE_HISTORY.clear();
+        LAST_HIT_CONTEXT.clear();
     }
 
     public static void clearAll(@Nullable ServerLevel level) {
         MATCH_STATS.clear();
         ROUND_STATS.clear();
         DAMAGE_HISTORY.clear();
+        LAST_HIT_CONTEXT.clear();
         if (level != null) {
             clearHudForAll(level);
         }
@@ -95,6 +117,7 @@ public final class MatchStatsTracker {
     public static void beginRound(List<ServerPlayer> participants, Map<UUID, String> teamMap) {
         ROUND_STATS.clear();
         DAMAGE_HISTORY.clear();
+        LAST_HIT_CONTEXT.clear();
         for (ServerPlayer sp : participants) {
             String team = teamMap.getOrDefault(sp.getUUID(), "SPEC");
             String name = sp.getGameProfile().getName();
@@ -360,6 +383,57 @@ public final class MatchStatsTracker {
         m.score += POINTS_DEFUSE;
     }
 
+    public static void tagHitContext(UUID victimId, @Nullable String weaponHint, boolean headshot, boolean wallbang, long gameTime) {
+        LAST_HIT_CONTEXT.put(victimId, new HitContext(weaponHint == null ? "" : weaponHint, headshot, wallbang, gameTime));
+    }
+
+    public static KillCause resolveKillCause(
+            ServerLevel level,
+            UUID victimId,
+            DamageSource source,
+            long gameTime
+    ) {
+        HitContext ctx = LAST_HIT_CONTEXT.remove(victimId);
+        boolean recent = ctx != null && (gameTime - ctx.tick) <= 12L;
+        boolean headshot = recent && ctx.headshot;
+        boolean wallbang = recent && ctx.wallbang;
+
+        if (recent && ctx.weaponHint != null && !ctx.weaponHint.isEmpty()) {
+            return new KillCause(ctx.weaponHint, headshot, wallbang);
+        }
+
+        if (source.is(DamageTypes.EXPLOSION) || source.is(DamageTypes.PLAYER_EXPLOSION)) {
+            return new KillCause("Explosion", false, false);
+        }
+        if (source.is(DamageTypes.IN_FIRE) || source.is(DamageTypes.ON_FIRE) || source.is(DamageTypes.LAVA)) {
+            return new KillCause("Burn", false, false);
+        }
+        if (source.is(DamageTypes.LIGHTNING_BOLT)) {
+            return new KillCause("Shock", false, false);
+        }
+        if (source.is(DamageTypes.FALL)) {
+            return new KillCause("Fall", false, false);
+        }
+        if (source.is(DamageTypes.MAGIC) || source.is(DamageTypes.WITHER)) {
+            return new KillCause("Gas", false, false);
+        }
+
+        Entity attacker = resolveAttackerEntity(source);
+        if (attacker instanceof LivingEntity le) {
+            ItemStack main = le.getMainHandItem();
+            if (!main.isEmpty()) {
+                String label = main.getHoverName().getString().replaceAll("§.", "").trim();
+                if (label.length() > 26) {
+                    label = label.substring(0, 26);
+                }
+                if (!label.isEmpty()) {
+                    return new KillCause(label, headshot, wallbang);
+                }
+            }
+        }
+        return new KillCause("Elim", headshot, wallbang);
+    }
+
     public static void finalizeRoundAndBroadcast(
             ServerLevel level,
             boolean isMatchEnd,
@@ -387,6 +461,45 @@ public final class MatchStatsTracker {
             String curTeam = teamMap.get(e.getKey());
             if (curTeam != null && (curTeam.equals("ATK") || curTeam.equals("DEF"))) {
                 e.getValue().team = curTeam;
+            }
+        }
+
+        // Commit THIS round's stats (and match results on match end) to persistent Lifetime Career Stats.
+        // Only human players in active match rounds are counted (bots & lobby/freeplay are excluded).
+        List<StatEntry> roundSorted = new ArrayList<>(ROUND_STATS.values());
+        roundSorted.sort(RANK_ORDER);
+        UUID roundMvpId = (!roundSorted.isEmpty() && roundSorted.get(0).score > 0) ? roundSorted.get(0).uuid : null;
+
+        boolean anyCareerSaved = false;
+        for (StatEntry rs : ROUND_STATS.values()) {
+            if (MatchManager.isMatchBotId(rs.uuid)) continue;
+            if (!"ATK".equals(rs.team) && !"DEF".equals(rs.team)) continue;
+            boolean wonRound = rs.team.equals(winnerSide);
+            boolean isRoundMvp = roundMvpId != null && roundMvpId.equals(rs.uuid);
+            String activeKit = MatchManager.getActiveRoundKit(rs.uuid);
+            CareerStatsStore.recordRoundForPlayer(
+                    rs.uuid, rs.name, activeKit, rs.score, rs.kills, rs.deaths, rs.assists,
+                    rs.plants, rs.defuses, Math.round(rs.damage), wonRound, isRoundMvp
+            );
+            anyCareerSaved = true;
+        }
+        if (isMatchEnd) {
+            List<StatEntry> matchSorted = new ArrayList<>(MATCH_STATS.values());
+            matchSorted.sort(RANK_ORDER);
+            UUID matchMvpId = (!matchSorted.isEmpty() && matchSorted.get(0).score > 0) ? matchSorted.get(0).uuid : null;
+            for (StatEntry ms : MATCH_STATS.values()) {
+                if (MatchManager.isMatchBotId(ms.uuid)) continue;
+                if (!"ATK".equals(ms.team) && !"DEF".equals(ms.team)) continue;
+                boolean wonMatch = ms.team.equals(winnerSide);
+                boolean isMatchMvp = matchMvpId != null && matchMvpId.equals(ms.uuid);
+                CareerStatsStore.recordMatchEndForPlayer(ms.uuid, ms.name, wonMatch, isMatchMvp);
+                anyCareerSaved = true;
+            }
+        }
+        if (anyCareerSaved) {
+            CareerStatsStore.save();
+            for (ServerPlayer sp : level.getServer().getPlayerList().getPlayers()) {
+                PacketDistributor.sendToPlayer(sp, CareerStatsStore.buildPayload(sp.getUUID(), sp.getGameProfile().getName(), "POINTS"));
             }
         }
 

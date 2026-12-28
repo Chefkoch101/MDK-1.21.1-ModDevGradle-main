@@ -77,6 +77,9 @@ public final class BanditManager {
     }
 
     public static boolean isBlockElectrified(ServerLevel level, BlockPos targetPos) {
+        if (ElectroClawManager.isBlockElectrified(level, targetPos)) {
+            return true;
+        }
         long gameTime = level.getServer().getTickCount();
         for (BlockPos batPos : BanditData.get(level).getAllBatteries()) {
             if (isBatteryDisabled(level, batPos, gameTime)) continue;
@@ -216,8 +219,12 @@ public final class BanditManager {
                 level.playSound(null, activeSoundSource, SoundEvents.BEACON_AMBIENT, SoundSource.BLOCKS, 0.35f, 1.85f);
             }
 
-            float shockDamage = BreachConfig.BANDIT_SHOCK_DAMAGE.get().floatValue();
-            int shockInterval = BreachConfig.BANDIT_SHOCK_INTERVAL_TICKS.get();
+            boolean anyBatteryOverclocked = false;
+            for (BlockPos bp : batteries) {
+                if (OverclockRelayManager.isPosOverclocked(level, bp)) { anyBatteryOverclocked = true; break; }
+            }
+            float shockDamage = BreachConfig.BANDIT_SHOCK_DAMAGE.get().floatValue() * (anyBatteryOverclocked ? 1.50F : 1.0F);
+            int shockInterval = anyBatteryOverclocked ? Math.max(4, Math.round(BreachConfig.BANDIT_SHOCK_INTERVAL_TICKS.get() * 0.65F)) : BreachConfig.BANDIT_SHOCK_INTERVAL_TICKS.get();
             if (shockDamage > 0f) {
                 for (BlockPos p : allElectrified) {
                     AABB touchBox = new AABB(p).inflate(0.14);
@@ -277,6 +284,8 @@ public final class BanditManager {
     }
 
     public static void onExplosion(ServerLevel level, Vec3 center, float rawRadius) {
+        ElectroClawManager.onExplosion(level, center, rawRadius);
+        EchoVisorManager.onExplosion(level, center, rawRadius);
         BanditData data = BanditData.get(level);
         double maxDist = Math.max(2.0, rawRadius * 0.85);
         for (BlockPos pos : data.getAllBatteries()) {

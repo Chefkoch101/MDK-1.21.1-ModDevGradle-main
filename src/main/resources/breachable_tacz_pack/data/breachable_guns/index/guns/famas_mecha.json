@@ -1,0 +1,8 @@
+{
+  "name": "breachable_guns.gun.famas_mecha.name",
+  "display": "breachable_guns:famas_mecha_display",
+  "data": "breachable_guns:famas_mecha_data",
+  "tooltip": "breachable_guns.gun.famas_mecha.desc",
+  "type": "rifle",
+  "sort": 105
+}

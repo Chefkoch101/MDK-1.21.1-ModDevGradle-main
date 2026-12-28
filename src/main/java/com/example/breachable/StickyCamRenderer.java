@@ -50,13 +50,15 @@ public class StickyCamRenderer extends EntityRenderer<StickyCamEntity> {
         // Dark camera housing (0.20m cube)
         drawBox(vc, mat, pose, -0.10f, -0.10f, -0.10f, 0.10f, 0.10f, 0.10f, 36, 42, 50, 255, packedLight);
 
-        // Status dome: cyan when actively viewed, red when EMP-disabled, muted gray when idle
+        // Status dome: Overridden cams glow bright emerald; Default Cams glow red when watched; Sticky Cams glow cyan
+        boolean isDefault = entity.isDefaultCam();
+        boolean hacked = entity.isHacked();
         boolean active = entity.isCameraActive();
         boolean jammed = entity.isJammed();
-        int r = jammed ? 220 : (active ? 40 : 28);
-        int g = jammed ? 45 : (active ? 225 : 40);
-        int b = jammed ? 45 : (active ? 255 : 52);
-        int ledLight = (active || jammed) ? LightTexture.FULL_BRIGHT : packedLight;
+        int r = jammed ? 220 : (hacked ? (active ? 32 : 20) : (active ? (isDefault ? 255 : 40) : (isDefault ? 58 : 28)));
+        int g = jammed ? 45  : (hacked ? (active ? 255 : 175) : (active ? (isDefault ? 48  : 225) : (isDefault ? 34 : 40)));
+        int b = jammed ? 45  : (hacked ? (active ? 175 : 125) : (active ? (isDefault ? 36  : 255) : (isDefault ? 38 : 52)));
+        int ledLight = (active || jammed || hacked) ? LightTexture.FULL_BRIGHT : packedLight;
 
         drawBox(vc, mat, pose, -0.055f, -0.055f, -0.108f, 0.055f, 0.055f, 0.108f, r, g, b, 255, ledLight);
         drawBox(vc, mat, pose, -0.108f, -0.055f, -0.055f, 0.108f, 0.055f, 0.055f, r, g, b, 255, ledLight);

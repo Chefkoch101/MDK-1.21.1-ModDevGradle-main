@@ -82,22 +82,70 @@ public final class DroneManager {
     }
 
     @Nullable
+    public static OverrideDroneEntity deployOverrideDrone(ServerLevel level, ServerPlayer player) {
+        int maxPerPlayer = Math.max(1, Wave8Config.OVERRIDE_DRONE_MAX_PER_PLAYER.get());
+        List<OverrideDroneEntity> owned = new ArrayList<>();
+        for (Entity e : level.getAllEntities()) {
+            if (e instanceof OverrideDroneEntity od && od.isAlive() && player.getUUID().equals(od.getOwnerUuid())) {
+                owned.add(od);
+            }
+        }
+        owned.sort(Comparator.comparingInt(Entity::getId));
+        while (owned.size() >= maxPerPlayer && !owned.isEmpty()) {
+            OverrideDroneEntity oldest = owned.remove(0);
+            onDroneRemoved(level, oldest, false);
+            oldest.discard();
+        }
+
+        OverrideDroneEntity drone = Breachable.OVERRIDE_DRONE_ENTITY.get().create(level);
+        if (drone == null) return null;
+
+        Vec3 look = player.getLookAngle();
+        Vec3 spawnPos = player.getEyePosition().add(look.scale(0.65)).subtract(0, 0.25, 0);
+        drone.moveTo(spawnPos.x, spawnPos.y, spawnPos.z, player.getYRot(), Math.max(-25.0f, Math.min(25.0f, player.getXRot())));
+        drone.setYHeadRot(player.getYRot());
+        drone.configureOwner(player);
+
+        double throwSpeed = BreachConfig.DRONE_THROW_VELOCITY.get();
+        drone.setDeltaMovement(look.scale(throwSpeed).add(0, 0.12, 0));
+
+        level.addFreshEntity(drone);
+        startPiloting(level, player, drone);
+        return drone;
+    }
+
+    @Nullable
     public static HoloDecoyEntity deployHoloDecoy(ServerLevel level, ServerPlayer player) {
+        List<HoloDecoyEntity> oldDecoys = new ArrayList<>();
         for (Entity e : level.getAllEntities()) {
             if (e instanceof HoloDecoyEntity old && old.isAlive() && player.getUUID().equals(old.getOwnerUuid())) {
-                old.dissolveSafely(level);
+                oldDecoys.add(old);
             }
+        }
+        for (HoloDecoyEntity old : oldDecoys) {
+            old.dissolveSafely(level);
         }
 
         HoloDecoyEntity decoy = Breachable.HOLO_DECOY_ENTITY.get().create(level);
         if (decoy == null) return null;
 
         Vec3 horizLook = Vec3.directionFromRotation(0.0f, player.getYRot()).normalize();
-        Vec3 candidate = player.position().add(horizLook.scale(0.9));
-        net.minecraft.core.BlockPos feetPos = net.minecraft.core.BlockPos.containing(candidate);
-        boolean free = level.getBlockState(feetPos).getCollisionShape(level, feetPos).isEmpty()
-                && level.getBlockState(feetPos.above()).getCollisionShape(level, feetPos.above()).isEmpty();
-        Vec3 spawnPos = free ? candidate : player.position();
+        Vec3 spawnPos = player.position();
+        for (double dist : new double[]{0.90, 0.65, 0.40}) {
+            Vec3 candidate = player.position().add(horizLook.scale(dist));
+            net.minecraft.world.phys.AABB testBox = decoy.getType().getDimensions().makeBoundingBox(candidate);
+            boolean clearPath = level.clip(new net.minecraft.world.level.ClipContext(
+                    player.getEyePosition(),
+                    candidate.add(0.0, 1.0, 0.0),
+                    net.minecraft.world.level.ClipContext.Block.COLLIDER,
+                    net.minecraft.world.level.ClipContext.Fluid.NONE,
+                    player
+            )).getType() == net.minecraft.world.phys.HitResult.Type.MISS;
+            if (clearPath && level.noCollision(decoy, testBox)) {
+                spawnPos = candidate;
+                break;
+            }
+        }
 
         decoy.moveTo(spawnPos.x, spawnPos.y, spawnPos.z, player.getYRot(), player.getXRot());
         decoy.setYHeadRot(player.getYRot());
@@ -186,7 +234,9 @@ public final class DroneManager {
         }
 
         if (payload.cycleNext()) {
-            if (!(drone instanceof DemolitionDroneEntity) && !(drone instanceof HoloDecoyEntity)) {
+            boolean canCycle = !(drone instanceof HoloDecoyEntity)
+                    && (!(drone instanceof DemolitionDroneEntity) || drone.isHacked());
+            if (canCycle) {
                 connectOrCycleDrone(level, player);
             }
             return;
@@ -196,6 +246,30 @@ public final class DroneManager {
         if (payload.scan()) {
             drone.triggerScan(player);
         }
+    }
+
+    public static void disconnectAllPilotsOfDrone(ServerLevel level, ReconDroneEntity drone, @Nullable Component reason) {
+        int id = drone.getId();
+        List<UUID> affected = new ArrayList<>();
+        for (Map.Entry<UUID, Integer> entry : ACTIVE_PILOTS.entrySet()) {
+            if (entry.getValue() == id) {
+                affected.add(entry.getKey());
+            }
+        }
+        if (affected.isEmpty()) return;
+        for (UUID uuid : affected) {
+            ServerPlayer player = level.getServer().getPlayerList().getPlayer(uuid);
+            ACTIVE_PILOTS.remove(uuid);
+            if (player != null) {
+                PacketDistributor.sendToPlayer(player, new DroneSessionPayload(false, -1, false, 1.0f, 1.0f, 0, 0));
+                if (reason != null) {
+                    player.displayClientMessage(reason, true);
+                }
+                player.playNotifySound(SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.PLAYERS, 0.85f, 0.5f);
+            }
+        }
+        drone.setCameraActive(false);
+        broadcastActivePilots(level.getServer());
     }
 
     public static void onDroneRemoved(ServerLevel level, ReconDroneEntity drone, boolean destroyed) {
@@ -344,6 +418,7 @@ public final class DroneManager {
                     && !(drone instanceof DemolitionDroneEntity)
                     && !(drone instanceof HoloDecoyEntity)
                     && !(drone instanceof TwinShellEntity)
+                    && !(drone instanceof OverrideDroneEntity)
                     && drone.isAlive() && ownerUuid.equals(drone.getOwnerUuid())) {
                 list.add(drone);
             }
@@ -363,6 +438,15 @@ public final class DroneManager {
         }
         list.sort(Comparator.comparingInt(Entity::getId));
         return list;
+    }
+
+    /** Returns the ReconDroneEntity (Recon, Override, Demo, or Cam) currently piloted by this player, or null. */
+    @Nullable
+    public static ReconDroneEntity getPilotedDrone(ServerLevel level, ServerPlayer player) {
+        Integer id = ACTIVE_PILOTS.get(player.getUUID());
+        if (id == null) return null;
+        Entity ent = level.getEntity(id);
+        return (ent instanceof ReconDroneEntity drone && drone.isAlive()) ? drone : null;
     }
 
     private static boolean isAnyonePiloting(int droneEntityId) {

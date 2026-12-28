@@ -1,0 +1,10 @@
+{
+  "pack.breachable_guns.name": "Breachable 战术军械库",
+  "pack.breachable_guns.desc": "Breachable 内置的自定义战术枪械包。",
+  "breachable_guns.gun.mp11.name": "MP-11",
+  "breachable_guns.gun.mp11.desc": "紧凑型高射速 9mm 冲锋手枪。",
+  "breachable_guns.gun.tgs12.name": "TGS-12",
+  "breachable_guns.gun.tgs12.desc": "半自动 12 号独头弹霰弹枪，配备弹匣供弹与瞄具导轨。",
+  "breachable_guns.gun.famas_mecha.name": "FAMAS Mecha",
+  "breachable_guns.gun.famas_mecha.desc": "高射速 5.56mm 无托突击步枪，配备 25 发弹匣与三连发/全自动模式。"
+}

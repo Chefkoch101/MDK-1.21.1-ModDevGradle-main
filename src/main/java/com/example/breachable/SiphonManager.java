@@ -96,8 +96,11 @@ public final class SiphonManager {
                     continue;
                 }
 
+                boolean oc = OverclockRelayManager.isEntityOverclocked(emitter.getUUID());
+                double effRange = oc ? range * 1.35 : range;
+                double effRSq = effRange * effRange;
                 Vec3 origin = emitter.getEmitterPos();
-                AABB box = new AABB(origin, origin).inflate(range);
+                AABB box = new AABB(origin, origin).inflate(effRange);
                 boolean drainedAny = false;
 
                 for (ServerPlayer victim : level.getEntitiesOfClass(ServerPlayer.class, box)) {
@@ -106,13 +109,13 @@ public final class SiphonManager {
 
                     Vec3 chest = victim.position().add(0, victim.getBbHeight() * 0.58, 0);
                     Vec3 eyes = victim.getEyePosition();
-                    if (origin.distanceToSqr(chest) > rSq) continue;
+                    if (origin.distanceToSqr(chest) > effRSq) continue;
 
                     if (reqLos && !hasLineOfSight(level, emitter, origin, chest) && !hasLineOfSight(level, emitter, origin, eyes)) {
                         continue;
                     }
 
-                    int desiredDrain = minDrain + level.random.nextInt(maxDrain - minDrain + 1);
+                    int desiredDrain = minDrain + level.random.nextInt(maxDrain - minDrain + 1) + (oc ? 1 : 0);
                     int drained = drainAmmoFromPlayer(victim, desiredDrain);
 
                     tethers.add(new GadgetLaserSyncPayload.TetherEntry(origin.x, origin.y, origin.z, chest.x, chest.y, chest.z));

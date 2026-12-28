@@ -14,6 +14,8 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.BowItem;
+import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.Team;
@@ -28,6 +30,8 @@ import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -52,6 +56,7 @@ public final class SilentStepManager {
     private static volatile boolean taczApiChecked = false;
     @Nullable
     private static Method mGetCommonGunIndex = null;
+    private static final StackWalker CALLER_WALKER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
     private SilentStepManager() {}
 
@@ -407,6 +412,16 @@ public final class SilentStepManager {
     }
 
     public static boolean isAllowedPistol(ItemStack stack) {
+        // Automatically apply Deadeye's configurable weapon whitelist whenever called from any Deadeye class!
+        String callerName = CALLER_WALKER.walk(frames ->
+                frames.skip(1).findFirst().map(f -> f.getDeclaringClass().getSimpleName()).orElse(""));
+        if (callerName.contains("Deadeye")) {
+            return isAllowedDeadeyeWeapon(stack);
+        }
+        return isStrictPistol(stack);
+    }
+
+    private static boolean isStrictPistol(ItemStack stack) {
         if (stack.isEmpty()) return false;
 
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
@@ -417,13 +432,76 @@ public final class SilentStepManager {
             return true;
         }
 
-        // Query TaCZ gun ID & type via cached reflection
         ResourceLocation gunId = queryTaczGunId(stack);
         if (gunId == null) return false;
         if (BreachConfig.isSilentStepExtraPistol(gunId)) return true;
 
         String gunType = queryTaczGunType(gunId);
         return gunType != null && gunType.equalsIgnoreCase("pistol");
+    }
+
+    /**
+     * Checks whether the held weapon is registered in Wave8Config.DEADEYE_ALLOWED_WEAPONS.
+     * Supports: "type:<taczType>" (e.g. "type:pistol", "type:smg", "type:rifle", "type:sniper", "type:shotgun"),
+     * exact TaCZ gun IDs ("tacz:ak47", "breachable_guns:mp11"), exact item IDs ("breachable:breach_sniper"),
+     * or "*" / "all" for all guns & ranged weapons!
+     */
+    public static boolean isAllowedDeadeyeWeapon(ItemStack stack) {
+        if (stack.isEmpty()) return false;
+
+        List<? extends String> entries;
+        try {
+            entries = Wave8Config.DEADEYE_ALLOWED_WEAPONS.get();
+        } catch (Throwable ignored) {
+            return isStrictPistol(stack);
+        }
+        if (entries == null || entries.isEmpty()) {
+            return false;
+        }
+
+        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        String itemStr = itemId != null ? itemId.toString().toLowerCase(Locale.ROOT) : "";
+        ResourceLocation gunId = queryTaczGunId(stack);
+        String gunStr = gunId != null ? gunId.toString().toLowerCase(Locale.ROOT) : "";
+        String gunType = gunId != null ? queryTaczGunType(gunId) : null;
+        String gunTypeLow = gunType != null ? gunType.toLowerCase(Locale.ROOT) : "";
+
+        for (String raw : entries) {
+            if (raw == null) continue;
+            String entry = raw.trim().toLowerCase(Locale.ROOT);
+            if (entry.isEmpty()) continue;
+
+            if ("*".equals(entry) || "all".equals(entry)) {
+                if (gunId != null
+                        || SuperbWarfareCompat.isSuperbWarfareGunStack(stack)
+                        || stack.getItem() instanceof BowItem
+                        || stack.getItem() instanceof CrossbowItem
+                        || stack.is(Breachable.BREACH_SNIPER_ITEM.get())) {
+                    return true;
+                }
+                continue;
+            }
+
+            if (entry.startsWith("type:")) {
+                String wantType = entry.substring("type:".length()).trim();
+                if ("pistol".equals(wantType) && isStrictPistol(stack)) {
+                    return true;
+                }
+                if (!gunTypeLow.isEmpty() && gunTypeLow.equals(wantType)) {
+                    return true;
+                }
+                continue;
+            }
+
+            // Direct match against exact Item ID or TaCZ Gun ID!
+            if (!itemStr.isEmpty() && itemStr.equals(entry)) {
+                return true;
+            }
+            if (!gunStr.isEmpty() && gunStr.equals(entry)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Nullable

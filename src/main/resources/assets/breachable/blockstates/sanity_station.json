@@ -1,0 +1,12 @@
+{
+  "variants": {
+    "facing=north,active=true":  { "model": "breachable:block/sanity_station_active" },
+    "facing=east,active=true":   { "model": "breachable:block/sanity_station_active", "y": 90 },
+    "facing=south,active=true":  { "model": "breachable:block/sanity_station_active", "y": 180 },
+    "facing=west,active=true":   { "model": "breachable:block/sanity_station_active", "y": 270 },
+    "facing=north,active=false": { "model": "breachable:block/sanity_station_disabled" },
+    "facing=east,active=false":  { "model": "breachable:block/sanity_station_disabled", "y": 90 },
+    "facing=south,active=false": { "model": "breachable:block/sanity_station_disabled", "y": 180 },
+    "facing=west,active=false":  { "model": "breachable:block/sanity_station_disabled", "y": 270 }
+  }
+}

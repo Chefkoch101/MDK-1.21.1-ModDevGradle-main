@@ -7,6 +7,10 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.arguments.EntityArgument;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import java.util.Collection;
+import java.util.List;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -154,6 +158,322 @@ public final class BreachCommands {
                                             );
                                             return 1;
                                         }))))
+                .then(Commands.literal("sanity")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.literal("get")
+                                .executes(ctx -> {
+                                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                    float val = SanityManager.getSanity(p.getUUID());
+                                    ctx.getSource().sendSuccess(() -> Component.translatable("cmd.breachable.sanity_get", p.getGameProfile().getName(), String.format("%.2f", val)), false);
+                                    return 1;
+                                })
+                                .then(Commands.argument("target", EntityArgument.player())
+                                        .executes(ctx -> {
+                                            ServerPlayer p = EntityArgument.getPlayer(ctx, "target");
+                                            float val = SanityManager.getSanity(p.getUUID());
+                                            ctx.getSource().sendSuccess(() -> Component.translatable("cmd.breachable.sanity_get", p.getGameProfile().getName(), String.format("%.2f", val)), false);
+                                            return 1;
+                                        })))
+                        .then(Commands.literal("set")
+                                .then(Commands.argument("value", DoubleArgumentType.doubleArg(0.0, 1.0))
+                                        .executes(ctx -> {
+                                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                            float val = (float) DoubleArgumentType.getDouble(ctx, "value");
+                                            SanityManager.setSanity(p, val);
+                                            ctx.getSource().sendSuccess(() -> Component.translatable("cmd.breachable.sanity_set", p.getGameProfile().getName(), String.format("%.2f", SanityManager.getSanity(p.getUUID()))), true);
+                                            return 1;
+                                        })
+                                        .then(Commands.argument("targets", EntityArgument.players())
+                                                .executes(ctx -> {
+                                                    float val = (float) DoubleArgumentType.getDouble(ctx, "value");
+                                                    Collection<ServerPlayer> targets = EntityArgument.getPlayers(ctx, "targets");
+                                                    for (ServerPlayer p : targets) SanityManager.setSanity(p, val);
+                                                    ctx.getSource().sendSuccess(() -> Component.translatable("cmd.breachable.sanity_set_multi", targets.size(), String.format("%.2f", val)), true);
+                                                    return targets.size();
+                                                }))))
+                        .then(Commands.literal("add")
+                                .then(Commands.argument("delta", DoubleArgumentType.doubleArg(-1.0, 1.0))
+                                        .executes(ctx -> {
+                                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                            float delta = (float) DoubleArgumentType.getDouble(ctx, "delta");
+                                            float next = SanityManager.addSanity(p, delta);
+                                            ctx.getSource().sendSuccess(() -> Component.translatable("cmd.breachable.sanity_set", p.getGameProfile().getName(), String.format("%.2f", next)), true);
+                                            return 1;
+                                        })
+                                        .then(Commands.argument("targets", EntityArgument.players())
+                                                .executes(ctx -> {
+                                                    float delta = (float) DoubleArgumentType.getDouble(ctx, "delta");
+                                                    Collection<ServerPlayer> targets = EntityArgument.getPlayers(ctx, "targets");
+                                                    for (ServerPlayer p : targets) SanityManager.addSanity(p, delta);
+                                                    ctx.getSource().sendSuccess(() -> Component.translatable("cmd.breachable.sanity_add_multi", targets.size(), String.format("%+.2f", delta)), true);
+                                                    return targets.size();
+                                                }))))
+                        .then(Commands.literal("sitepair")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.literal("create")
+                                .then(Commands.argument("name", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            String name = StringArgumentType.getString(ctx, "name");
+                                            ArenaData.SitePair pair = MatchManager.createOrGetSitePair(ctx.getSource().getLevel(), name);
+                                            if (pair == null) {
+                                                ctx.getSource().sendFailure(Component.translatable("msg.breachable.create_arena_first"));
+                                                return 0;
+                                            }
+                                            ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.site_pair_created", pair.name), true);
+                                            return 1;
+                                        })))
+                        .then(Commands.literal("setA")
+                                .then(Commands.argument("name", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                            String name = StringArgumentType.getString(ctx, "name");
+                                            ArenaData.SitePair pair = MatchManager.setSitePairBomb(ctx.getSource().getLevel(), player, name, true, null);
+                                            if (pair == null) return 0;
+                                            ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.site_pair_point_set", pair.name, "A"), true);
+                                            return 1;
+                                        })
+                                        .then(Commands.argument("radius", DoubleArgumentType.doubleArg(1.5, 64.0))
+                                                .executes(ctx -> {
+                                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                                    String name = StringArgumentType.getString(ctx, "name");
+                                                    double radius = DoubleArgumentType.getDouble(ctx, "radius");
+                                                    ArenaData.SitePair pair = MatchManager.setSitePairBomb(ctx.getSource().getLevel(), player, name, true, radius);
+                                                    if (pair == null) return 0;
+                                                    ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.site_pair_point_set", pair.name, "A"), true);
+                                                    return 1;
+                                                }))))
+                        .then(Commands.literal("setB")
+                                .then(Commands.argument("name", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                            String name = StringArgumentType.getString(ctx, "name");
+                                            ArenaData.SitePair pair = MatchManager.setSitePairBomb(ctx.getSource().getLevel(), player, name, false, null);
+                                            if (pair == null) return 0;
+                                            ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.site_pair_point_set", pair.name, "B"), true);
+                                            return 1;
+                                        })
+                                        .then(Commands.argument("radius", DoubleArgumentType.doubleArg(1.5, 64.0))
+                                                .executes(ctx -> {
+                                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                                    String name = StringArgumentType.getString(ctx, "name");
+                                                    double radius = DoubleArgumentType.getDouble(ctx, "radius");
+                                                    ArenaData.SitePair pair = MatchManager.setSitePairBomb(ctx.getSource().getLevel(), player, name, false, radius);
+                                                    if (pair == null) return 0;
+                                                    ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.site_pair_point_set", pair.name, "B"), true);
+                                                    return 1;
+                                                }))))
+                        .then(Commands.literal("addspawn")
+                                .then(Commands.argument("name", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                            String name = StringArgumentType.getString(ctx, "name");
+                                            ArenaData.SitePair pair = MatchManager.addSitePairDefSpawn(ctx.getSource().getLevel(), player, name);
+                                            if (pair == null) return 0;
+                                            ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.site_pair_spawn_added", pair.name, pair.defSpawns.size()), true);
+                                            return 1;
+                                        })))
+                        .then(Commands.literal("clearspawns")
+                                .then(Commands.argument("name", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            String name = StringArgumentType.getString(ctx, "name");
+                                            int n = MatchManager.clearSitePairDefSpawns(ctx.getSource().getLevel(), name);
+                                            ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.site_pair_spawns_cleared", name, n), true);
+                                            return n;
+                                        })))
+                        .then(Commands.literal("delete")
+                                .then(Commands.argument("name", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            String name = StringArgumentType.getString(ctx, "name");
+                                            boolean ok = MatchManager.deleteSitePair(ctx.getSource().getLevel(), name);
+                                            if (!ok) {
+                                                ctx.getSource().sendFailure(Component.translatable("cmd.breachable.site_not_found", name));
+                                                return 0;
+                                            }
+                                            ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.site_pair_deleted", name), true);
+                                            return 1;
+                                        })))
+                        .then(Commands.literal("mode")
+                                .executes(ctx -> {
+                                    ArenaData.ArenaConfig arena = ArenaData.get(ctx.getSource().getLevel()).getSelectedArena();
+                                    if (arena == null) {
+                                        ctx.getSource().sendFailure(Component.translatable("msg.breachable.create_arena_first"));
+                                        return 0;
+                                    }
+                                    String eff = MatchManager.usesSitePairs(arena) ? "PAIRS" : "LEGACY";
+                                    String ov = MatchManager.getGlobalSiteSystemOverride();
+                                    ctx.getSource().sendSuccess(() -> Component.translatable(
+                                            "msg.breachable.site_mode_status", arena.name, arena.siteSystemMode, eff, ov), false);
+                                    return 1;
+                                })
+                                .then(Commands.literal("pairs")
+                                        .executes(ctx -> {
+                                            String res = MatchManager.setArenaSiteSystemMode(ctx.getSource().getLevel(), "PAIRS");
+                                            if (res == null) {
+                                                ctx.getSource().sendFailure(Component.translatable("msg.breachable.create_arena_first"));
+                                                return 0;
+                                            }
+                                            String ov = MatchManager.getGlobalSiteSystemOverride();
+                                            ArenaData.ArenaConfig arena = ArenaData.get(ctx.getSource().getLevel()).getSelectedArena();
+                                            String an = arena != null ? arena.name : "?";
+                                            if (!"ARENA".equals(ov)) {
+                                                ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.site_mode_set_overridden", res, ov), true);
+                                            } else {
+                                                ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.site_mode_set", an, res), true);
+                                            }
+                                            return 1;
+                                        }))
+                                .then(Commands.literal("legacy")
+                                        .executes(ctx -> {
+                                            String res = MatchManager.setArenaSiteSystemMode(ctx.getSource().getLevel(), "LEGACY");
+                                            if (res == null) {
+                                                ctx.getSource().sendFailure(Component.translatable("msg.breachable.create_arena_first"));
+                                                return 0;
+                                            }
+                                            String ov = MatchManager.getGlobalSiteSystemOverride();
+                                            ArenaData.ArenaConfig arena = ArenaData.get(ctx.getSource().getLevel()).getSelectedArena();
+                                            String an = arena != null ? arena.name : "?";
+                                            if (!"ARENA".equals(ov)) {
+                                                ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.site_mode_set_overridden", res, ov), true);
+                                            } else {
+                                                ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.site_mode_set", an, res), true);
+                                            }
+                                            return 1;
+                                        })))
+                        .then(Commands.literal("list")
+                                .executes(ctx -> {
+                                    ArenaData.ArenaConfig arena = ArenaData.get(ctx.getSource().getLevel()).getSelectedArena();
+                                    if (arena == null || arena.sitePairs.isEmpty()) {
+                                        ctx.getSource().sendSuccess(() -> Component.translatable("gui.breachable.admin.pairs_empty"), false);
+                                        return 0;
+                                    }
+                                    StringBuilder sb = new StringBuilder();
+                                    for (int i = 0; i < arena.sitePairs.size(); i++) {
+                                        ArenaData.SitePair p = arena.sitePairs.get(i);
+                                        if (i > 0) sb.append(" §7| ");
+                                        sb.append("§b").append(p.name)
+                                                .append(" §7[A:").append(p.siteA != null ? "§aOK" : "§c--")
+                                                .append("§7 B:").append(p.siteB != null ? "§aOK" : "§c--")
+                                                .append("§7 Spawns:").append(p.defSpawns.size()).append("]");
+                                    }
+                                    String msg = sb.toString();
+                                    ctx.getSource().sendSuccess(() -> Component.literal("§6[SitePairs] " + msg), false);
+                                    return arena.sitePairs.size();
+                                })))
+                .then(Commands.literal("cam")
+                        .requires(s -> s.hasPermission(2))
+                        .then(Commands.literal("add")
+                                .executes(ctx -> {
+                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                    ArenaData.DefaultCam cam = MatchManager.addDefaultCamFromLook(ctx.getSource().getLevel(), player, null);
+                                    if (cam == null) {
+                                        ctx.getSource().sendFailure(Component.translatable("msg.breachable.create_arena_first"));
+                                        return 0;
+                                    }
+                                    ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.default_cam_added", cam.name()), true);
+                                    return 1;
+                                })
+                                .then(Commands.argument("name", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                            String name = StringArgumentType.getString(ctx, "name");
+                                            ArenaData.DefaultCam cam = MatchManager.addDefaultCamFromLook(ctx.getSource().getLevel(), player, name);
+                                            if (cam == null) {
+                                                ctx.getSource().sendFailure(Component.translatable("msg.breachable.create_arena_first"));
+                                                return 0;
+                                            }
+                                            ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.default_cam_added", cam.name()), true);
+                                            return 1;
+                                        })))
+                        .then(Commands.literal("delete")
+                                .then(Commands.argument("cam", StringArgumentType.word())
+                                        .executes(ctx -> {
+                                            String target = StringArgumentType.getString(ctx, "cam");
+                                            String removed = MatchManager.deleteDefaultCamByNameOrNumber(ctx.getSource().getLevel(), target);
+                                            if (removed == null) {
+                                                ctx.getSource().sendFailure(Component.translatable("cmd.breachable.site_not_found", target));
+                                                return 0;
+                                            }
+                                            ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.default_cam_deleted", removed), true);
+                                            return 1;
+                                        })))
+                        .then(Commands.literal("clear")
+                                .executes(ctx -> {
+                                    int n = MatchManager.clearDefaultCams(ctx.getSource().getLevel());
+                                    ctx.getSource().sendSuccess(() -> Component.translatable("msg.breachable.default_cams_cleared", n), true);
+                                    return n;
+                                }))
+                        .then(Commands.literal("list")
+                                .executes(ctx -> {
+                                    ArenaData.ArenaConfig arena = ArenaData.get(ctx.getSource().getLevel()).getSelectedArena();
+                                    if (arena == null || arena.defaultCams.isEmpty()) {
+                                        ctx.getSource().sendSuccess(() -> Component.translatable("gui.breachable.admin.cams_empty"), false);
+                                        return 0;
+                                    }
+                                    StringBuilder sb = new StringBuilder();
+                                    for (int i = 0; i < arena.defaultCams.size(); i++) {
+                                        ArenaData.DefaultCam c = arena.defaultCams.get(i);
+                                        if (i > 0) sb.append(" §7| ");
+                                        sb.append("§3#").append(i + 1).append(" ").append(c.name())
+                                                .append(" §7(").append(c.attachBlock().getX()).append(",")
+                                                .append(c.attachBlock().getY()).append(",").append(c.attachBlock().getZ()).append(")");
+                                    }
+                                    String msg = sb.toString();
+                                    ctx.getSource().sendSuccess(() -> Component.literal("§b[DefaultCams] " + msg), false);
+                                    return arena.defaultCams.size();
+                                })))
+                .then(Commands.literal("reset")
+                                .executes(ctx -> {
+                                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                    SanityManager.resetPlayer(p);
+                                    ctx.getSource().sendSuccess(() -> Component.translatable("cmd.breachable.sanity_reset", p.getGameProfile().getName()), true);
+                                    return 1;
+                                })
+                                .then(Commands.literal("all")
+                                        .executes(ctx -> {
+                                            SanityManager.resetAll(ctx.getSource().getLevel());
+                                            ctx.getSource().sendSuccess(() -> Component.translatable("cmd.breachable.sanity_reset_all"), true);
+                                            return 1;
+                                        }))
+                                .then(Commands.argument("targets", EntityArgument.players())
+                                        .executes(ctx -> {
+                                            Collection<ServerPlayer> targets = EntityArgument.getPlayers(ctx, "targets");
+                                            for (ServerPlayer p : targets) SanityManager.resetPlayer(p);
+                                            ctx.getSource().sendSuccess(() -> Component.translatable("cmd.breachable.sanity_reset_multi", targets.size()), true);
+                                            return targets.size();
+                                        })))
+                        .then(Commands.literal("fumble")
+                                .executes(ctx -> {
+                                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                    SanityManager.triggerFumbleNow(p, SanityClientState.FUMBLE_MISSED_MAGWELL);
+                                    return 1;
+                                })
+                                .then(Commands.literal("missed")
+                                        .executes(ctx -> {
+                                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                            SanityManager.triggerFumbleNow(p, SanityClientState.FUMBLE_MISSED_MAGWELL);
+                                            return 1;
+                                        }))
+                                .then(Commands.literal("drop")
+                                        .executes(ctx -> {
+                                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                            SanityManager.triggerFumbleNow(p, SanityClientState.FUMBLE_DROPPED_MAG);
+                                            return 1;
+                                        })))
+                        .then(Commands.literal("trip")
+                                .executes(ctx -> {
+                                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                    PsychologistManager.triggerTestTrip(p, p);
+                                    return 1;
+                                })
+                                .then(Commands.argument("target", EntityArgument.player())
+                                        .executes(ctx -> {
+                                            ServerPlayer src = ctx.getSource().getPlayerOrException();
+                                            ServerPlayer target = EntityArgument.getPlayer(ctx, "target");
+                                            PsychologistManager.triggerTestTrip(src, target);
+                                            return 1;
+                                        }))))
+                .then(buildDoctorDiseaseCommand("disease"))
+                .then(buildDoctorDiseaseCommand("doctor"))
                 .then(Commands.literal("squad")
                         .executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -211,7 +531,7 @@ public final class BreachCommands {
                                             );
                                             return 1;
                                         })
-                                        .then(Commands.argument("radius", DoubleArgumentType.doubleArg(2.0, 20.0))
+                                        .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.5, 512.0))
                                                 .executes(ctx -> {
                                                     ServerPlayer player = ctx.getSource().getPlayerOrException();
                                                     String name = StringArgumentType.getString(ctx, "name");
@@ -284,6 +604,7 @@ public final class BreachCommands {
                         .executes(ctx -> {
                             ServerLevel level = ctx.getSource().getLevel();
                             int count = ResetData.get(level).restoreAll(level);
+                            Wave8ResetHelper.resetAll(level);
                             ctx.getSource().sendSuccess(
                                     () -> Component.translatable("cmd.breachable.reset_done", count),
                                     true
@@ -295,6 +616,7 @@ public final class BreachCommands {
                         .executes(ctx -> {
                             ServerLevel level = ctx.getSource().getLevel();
                             ResetData.clearAllModData(level);
+                            Wave8ResetHelper.resetAll(level);
                             ResetData.get(level).clearTrackedOnly();
                             ctx.getSource().sendSuccess(
                                     () -> Component.translatable("cmd.breachable.clear_done"),
@@ -302,6 +624,41 @@ public final class BreachCommands {
                             );
                             return 1;
                         }))
+                .then(Commands.literal("stats")
+                        .executes(ctx -> {
+                            ServerPlayer p = ctx.getSource().getPlayerOrException();
+                            CareerStatsStore.CareerRecord rec = CareerStatsStore.getByUuid(p.getUUID());
+                            if (rec == null || rec.roundsPlayed == 0) {
+                                ctx.getSource().sendSuccess(() -> Component.translatable("cmd.breachable.stats_empty", p.getGameProfile().getName()), false);
+                                return 0;
+                            }
+                            sendCareerStatsChat(ctx.getSource(), rec);
+                            return 1;
+                        })
+                        .then(Commands.literal("reset")
+                                .requires(s -> s.hasPermission(2))
+                                .executes(ctx -> {
+                                    int cleared = CareerStatsStore.resetAll();
+                                    ctx.getSource().sendSuccess(() -> Component.translatable("cmd.breachable.stats_reset", cleared), true);
+                                    return cleared;
+                                }))
+                        .then(Commands.argument("player", StringArgumentType.word())
+                                .suggests((c, b) -> SharedSuggestionProvider.suggest(CareerStatsStore.getKnownPlayerNames(), b))
+                                .executes(ctx -> {
+                                    String target = StringArgumentType.getString(ctx, "player");
+                                    CareerStatsStore.CareerRecord rec = CareerStatsStore.findByName(target);
+                                    if (rec == null) {
+                                        ctx.getSource().sendFailure(Component.translatable("cmd.breachable.stats_empty", target));
+                                        return 0;
+                                    }
+                                    sendCareerStatsChat(ctx.getSource(), rec);
+                                    return 1;
+                                })))
+                .then(Commands.literal("top")
+                        .executes(ctx -> sendLeaderboardChat(ctx.getSource(), "POINTS"))
+                        .then(Commands.argument("sort", StringArgumentType.word())
+                                .suggests((c, b) -> SharedSuggestionProvider.suggest(new String[]{"points", "kills", "kd", "wins"}, b))
+                                .executes(ctx -> sendLeaderboardChat(ctx.getSource(), StringArgumentType.getString(ctx, "sort")))))
                 .then(Commands.literal("status")
                         .requires(s -> s.hasPermission(2))
                         .executes(ctx -> {
@@ -319,6 +676,9 @@ public final class BreachCommands {
                             int traps = EntryTrapData.get(level).getCount();
                             int drones = DroneManager.getDroneCount(level);
                             int foam = FoamData.get(level).getCount();
+                            int suryas = SuryaGateData.get(level).getAll().size();
+                            int snapTraps = SnapTrapData.get(level).getCount();
+                            int barriers = KineticBarrierData.get(level).getCount();
                             ctx.getSource().sendSuccess(
                                     () -> Component.literal(
                                             "§b[Breachable] §fPhase: §e" + MatchManager.getPhase().name()
@@ -335,12 +695,71 @@ public final class BreachCommands {
                                                     + " §7| §fTraps: §e" + traps
                                                     + " §7| §fDrones: §e" + drones
                                                     + " §7| §fFoam: §e" + foam
+                                                    + " §7| §fGates: §e" + suryas
+                                                    + " §7| §fSnapTraps: §e" + snapTraps
+                                                    + " §7| §fBarriers: §e" + barriers
                                     ),
                                     false
                             );
                             return 1;
                         }))
         );
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> buildDoctorDiseaseCommand(String literal) {
+        return Commands.literal(literal)
+                .requires(s -> s.hasPermission(2))
+                .then(Commands.argument("disease", StringArgumentType.word())
+                        .suggests((c, b) -> SharedSuggestionProvider.suggest(
+                                new String[]{"cough", "sensitivity", "migraine", "weakness", "delirium", "fever", "random", "cure"},
+                                b
+                        ))
+                        .executes(ctx -> {
+                            ServerPlayer self = ctx.getSource().getPlayerOrException();
+                            String arg = StringArgumentType.getString(ctx, "disease");
+                            return BadDoctorManager.applyDiseaseFromCommand(ctx.getSource(), List.of(self), arg);
+                        })
+                        .then(Commands.argument("targets", EntityArgument.players())
+                                .executes(ctx -> {
+                                    Collection<ServerPlayer> targets = EntityArgument.getPlayers(ctx, "targets");
+                                    String arg = StringArgumentType.getString(ctx, "disease");
+                                    return BadDoctorManager.applyDiseaseFromCommand(ctx.getSource(), targets, arg);
+                                })));
+    }
+
+    private static void sendCareerStatsChat(CommandSourceStack source, CareerStatsStore.CareerRecord r) {
+        double winPct = r.roundsPlayed > 0 ? (r.roundsWon * 100.0 / r.roundsPlayed) : 0.0;
+        source.sendSuccess(() -> Component.literal(
+                "§b=== " + r.name + " (Lifetime Round Stats) ===\n"
+                        + "§ePoints: §f" + r.points
+                        + "  §7|  §aK/D/A: §f" + r.kills + "§7/§c" + r.deaths + "§7/§e" + r.assists
+                        + " §7(§b" + String.format("%.2f", r.kdRatio()) + " K/D§7)\n"
+                        + "§6Rounds: §f" + r.roundsWon + "/" + r.roundsPlayed + " §7(" + String.format("%.0f%%", winPct) + ")"
+                        + "  §7|  §dMatches: §f" + r.matchesWon + "/" + r.matchesPlayed
+                        + "  §7|  §eMVPs: §f" + r.mvps + "\n"
+                        + "§7Plants: §f" + r.plants + "  §7|  Defuses: §f" + r.defuses + "  §7|  Damage: §f" + r.damage
+        ), false);
+    }
+
+    private static int sendLeaderboardChat(CommandSourceStack source, String rawSort) {
+        String sort = CareerStatsStore.normalizeSort(rawSort);
+        var list = CareerStatsStore.getSortedLeaderboard(sort, 10);
+        if (list.isEmpty()) {
+            source.sendSuccess(() -> Component.translatable("cmd.breachable.top_empty"), false);
+            return 0;
+        }
+        StringBuilder sb = new StringBuilder("§b=== BREACHABLE LEADERBOARD (" + sort + ") ===");
+        for (int i = 0; i < list.size(); i++) {
+            CareerStatsStore.CareerRecord r = list.get(i);
+            sb.append("\n§7#").append(i + 1).append(" §f").append(r.name)
+                    .append(" §7— §e").append(r.points).append(" PTS")
+                    .append(" §7| §a").append(r.kills).append("§7/§c").append(r.deaths).append("§7/§e").append(r.assists)
+                    .append(" §7(§b").append(String.format("%.2f", r.kdRatio())).append("§7)")
+                    .append(" §7| §6").append(r.roundsWon).append("W");
+        }
+        String out = sb.toString();
+        source.sendSuccess(() -> Component.literal(out), false);
+        return list.size();
     }
 
     private static int runGenerate(

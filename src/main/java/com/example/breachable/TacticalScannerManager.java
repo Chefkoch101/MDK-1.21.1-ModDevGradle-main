@@ -1,6 +1,8 @@
 package com.example.breachable;
 
 import net.minecraft.network.chat.Component;
+import net.minecraft.core.particles.DustParticleOptions;
+import org.joml.Vector3f;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -41,9 +43,12 @@ public final class TacticalScannerManager {
     private static final Set<UUID> LOCKED_RECHARGING = new HashSet<>();
     private static final Map<UUID, Long> EMP_DISABLED_UNTIL = new HashMap<>();
     private static final Set<UUID> ACTIVE_RECEIVERS = new HashSet<>();
+    private static final Map<UUID, Long> HEAL_MSG_COOLDOWN = new HashMap<>();
+    private static final DustParticleOptions WARM_HEAL_PARTICLE =
+            new DustParticleOptions(new Vector3f(0.35f, 0.96f, 0.68f), 0.72f);
 
-    private record GunReadout(boolean hasGun, String name, int loaded, int maxMag, int reserve) {
-        static final GunReadout NONE = new GunReadout(false, "", 0, 0, 0);
+    public record WeaponReadout(boolean hasGun, String name, int loaded, int maxMag, int reserve) {
+        public static final WeaponReadout NONE = new WeaponReadout(false, "", 0, 0, 0);
     }
 
     private record ItemReflectCache(
@@ -70,11 +75,16 @@ public final class TacticalScannerManager {
 
     private TacticalScannerManager() {}
 
+    public static boolean isPlayerScanning(UUID playerId) {
+        return ACTIVE_RECEIVERS.contains(playerId);
+    }
+
     public static void clearStates() {
         BATTERY.clear();
         LOCKED_RECHARGING.clear();
         EMP_DISABLED_UNTIL.clear();
         ACTIVE_RECEIVERS.clear();
+        HEAL_MSG_COOLDOWN.clear();
     }
 
     public static int onEmpPulse(ServerLevel level, Vec3 center, double radius, int disableTicks) {
@@ -175,12 +185,18 @@ public final class TacticalScannerManager {
 
             // Check Mute jammer range
             if (jammedByMute && MuteManager.isBlockJammed(level, player.blockPosition())) {
+                if (Wave8Config.SCANNER_HEAL_WHILE_JAMMED.get()) {
+                    applyTeamHeal(level, player, dtSec, gameTime);
+                }
                 PacketDistributor.sendToPlayer(player, new TacticalScanPayload(true, true, false, false, bat / 100.0f, List.of()));
                 if (gameTime % (interval * 2L) == 0) {
                     player.playNotifySound(SoundEvents.NOTE_BLOCK_BIT.value(), SoundSource.PLAYERS, 0.35f, 0.52f);
                 }
                 continue;
             }
+
+            // Tactical Scanner Rework: gently heal nearby injured teammates while scanning
+            applyTeamHeal(level, player, dtSec, gameTime);
 
             // Strict FOV + line-of-sight scan (no wallhack)
             Vec3 eye = player.getEyePosition();
@@ -248,7 +264,7 @@ public final class TacticalScannerManager {
                 }
 
                 MedSystemCompat.LimbSnapshot med = MedSystemCompat.readLimbs(target);
-                GunReadout gun = readWeaponAndAmmo(target);
+                WeaponReadout gun = readWeaponAndAmmo(target);
 
                 String displayName = isPlayer
                         ? ((Player) target).getGameProfile().getName()
@@ -332,28 +348,94 @@ public final class TacticalScannerManager {
         }
     }
 
-    /** Reads the held TaCZ weapon, loaded mag count, and reserve ammo using cached reflection. */
-    private static GunReadout readWeaponAndAmmo(LivingEntity target) {
-        ItemStack held = target.getMainHandItem();
-        GunReadout res = tryReadTaczGun(target, held);
-        if (res.hasGun()) return res;
-        if (!held.isEmpty()) {
-            return new GunReadout(false, held.getHoverName().getString(), 0, 0, 0);
+    private static void applyTeamHeal(ServerLevel level, ServerPlayer scanner, float dtSec, long gameTime) {
+        if (!Wave8Config.SCANNER_HEAL_ENABLED.get()) return;
+        float healPerSec = Wave8Config.SCANNER_HEAL_PER_SECOND.get().floatValue();
+        if (healPerSec <= 0.0001f) return;
+
+        double radius = Wave8Config.SCANNER_HEAL_RADIUS.get();
+        double radiusSq = radius * radius;
+        // Bad Doctor Counter: Heal-Scan instantly cures all diseases on the scanner & nearby teammates!
+        BadDoctorManager.cureTeammatesInRadius(level, scanner, radius, "msg.breachable.bad_doctor.cured_scanner");
+        float healAmt = healPerSec * dtSec;
+        boolean showParticles = Wave8Config.SCANNER_HEAL_PARTICLES.get();
+        boolean showMsg = Wave8Config.SCANNER_HEAL_MSG_ENABLED.get();
+        long msgCdTicks = Math.max(20L, Wave8Config.SCANNER_HEAL_MSG_COOLDOWN_SEC.get() * 20L);
+
+        Team scannerTeam = scanner.getTeam();
+        String scannerSide = MatchManager.getPlayerTeam(scanner.getUUID());
+        Vec3 center = scanner.position();
+
+        for (ServerPlayer ally : level.players()) {
+            if (ally == scanner || !ally.isAlive() || ally.isSpectator()) continue;
+            if (ally.position().distanceToSqr(center) > radiusSq) continue;
+            if (!isFriendlyTeammate(scanner, scannerTeam, scannerSide, ally)) continue;
+
+            boolean healed = false;
+            if (MedSystemCompat.isLoaded()) {
+                healed = MedSystemCompat.healPlayerAmount(ally, healAmt);
+            }
+            if (ally.getHealth() < ally.getMaxHealth()) {
+                ally.heal(healAmt);
+                healed = true;
+            }
+            if (!healed) continue;
+
+            if (showParticles) {
+                level.sendParticles(WARM_HEAL_PARTICLE, ally.getX(), ally.getY() + 1.05, ally.getZ(), 2, 0.25, 0.35, 0.25, 0.01);
+            }
+            if (showMsg) {
+                long nextAllowed = HEAL_MSG_COOLDOWN.getOrDefault(ally.getUUID(), 0L);
+                if (gameTime >= nextAllowed) {
+                    HEAL_MSG_COOLDOWN.put(ally.getUUID(), gameTime + msgCdTicks);
+                    ally.displayClientMessage(Component.translatable("msg.breachable.scanner_heal_currents"), true);
+                }
+            }
         }
-        return GunReadout.NONE;
     }
 
-    private static GunReadout tryReadTaczGun(LivingEntity target, ItemStack stack) {
-        if (stack.isEmpty()) return GunReadout.NONE;
+    private static boolean isFriendlyTeammate(ServerPlayer scanner, @Nullable Team scannerTeam, String scannerSide, ServerPlayer other) {
+        if ((scannerSide.equals("ATK") || scannerSide.equals("DEF")) && scannerSide.equals(MatchManager.getPlayerTeam(other.getUUID()))) {
+            return true;
+        }
+        return scannerTeam != null && scannerTeam.equals(other.getTeam());
+    }
+
+    /** Reads the held TaCZ weapon or Breach Sniper, loaded mag count, and reserve ammo. */
+    public static WeaponReadout readWeaponAndAmmo(LivingEntity target) {
+        ItemStack held = target.getMainHandItem();
+        if (!held.isEmpty() && held.getItem() instanceof BreachSniperItem) {
+            String wName = held.getHoverName().getString();
+            if (wName.length() > 32) wName = wName.substring(0, 32);
+            return new WeaponReadout(
+                    true,
+                    wName,
+                    BreachSniperItem.getLoadedAmmo(held),
+                    BreachSniperManager.getMaxMag(),
+                    BreachSniperManager.countReserveShells(target)
+            );
+        }
+        WeaponReadout res = tryReadTaczGun(target, held);
+        if (res.hasGun()) return res;
+        if (!held.isEmpty()) {
+            String name = held.getHoverName().getString();
+            if (name.length() > 32) name = name.substring(0, 32);
+            return new WeaponReadout(false, name, 0, 0, 0);
+        }
+        return WeaponReadout.NONE;
+    }
+
+    private static WeaponReadout tryReadTaczGun(LivingEntity target, ItemStack stack) {
+        if (stack.isEmpty()) return WeaponReadout.NONE;
         Item item = stack.getItem();
         ItemReflectCache cache = getItemCache(item);
-        if (!cache.isGun()) return GunReadout.NONE;
+        if (!cache.isGun()) return WeaponReadout.NONE;
 
         try {
             Object ammoObj = cache.mGetCurrentAmmoCount().invoke(item, stack);
             Object gunIdObj = cache.mGetGunId().invoke(item, stack);
             if (!(ammoObj instanceof Integer currentAmmo) || !(gunIdObj instanceof ResourceLocation gunId)) {
-                return GunReadout.NONE;
+                return WeaponReadout.NONE;
             }
 
             int loaded = currentAmmo;
@@ -370,9 +452,9 @@ public final class TacticalScannerManager {
 
             String wName = stack.getHoverName().getString();
             if (wName.length() > 32) wName = wName.substring(0, 32);
-            return new GunReadout(true, wName, loaded, meta.maxMag(), reserve);
+            return new WeaponReadout(true, wName, loaded, meta.maxMag(), reserve);
         } catch (Throwable ignored) {
-            return GunReadout.NONE;
+            return WeaponReadout.NONE;
         }
     }
 

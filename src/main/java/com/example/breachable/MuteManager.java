@@ -151,7 +151,8 @@ public final class MuteManager {
 
         for (BlockPos jammerPos : MuteData.get(level).getAllJammers()) {
             if (isJammerDisabled(level, jammerPos, gameTime)) continue;
-            if (Vec3.atCenterOf(jammerPos).distanceToSqr(target) <= radiusSq) {
+            double effR = OverclockRelayManager.isPosOverclocked(level, jammerPos) ? (radius * 1.40) : radius;
+            if (Vec3.atCenterOf(jammerPos).distanceToSqr(target) <= effR * effR) {
                 return true;
             }
         }
@@ -200,18 +201,20 @@ public final class MuteManager {
                 }
 
                 Vec3 center = Vec3.atCenterOf(jammerPos);
+                double effRadius = OverclockRelayManager.isPosOverclocked(level, jammerPos) ? (radius * 1.40) : radius;
+                double effRadiusSq = effRadius * effRadius;
 
                 if (cancelThermite && gameTime % 4 == 0) {
-                    ThermiteManager.jamThermiteInRadius(level, jammerPos, radius);
+                    ThermiteManager.jamThermiteInRadius(level, jammerPos, effRadius);
                 }
 
                 if (freezeDrones || staticPilot || logEntities) {
-                    AABB box = new AABB(center, center).inflate(radius);
+                    AABB box = new AABB(center, center).inflate(effRadius);
                     for (Entity entity : level.getEntitiesOfClass(Entity.class, box)) {
                         if (entity instanceof Player || !entity.isAlive()) continue;
 
                         ResourceLocation entityId = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
-                        if (entity.position().distanceToSqr(center) > radiusSq) {
+                        if (entity.position().distanceToSqr(center) > effRadiusSq) {
                             JAMMED_DRONE_POS.remove(entity.getUUID());
                             continue;
                         }

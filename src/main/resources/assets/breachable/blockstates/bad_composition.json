@@ -1,0 +1,7 @@
+{
+  "variants": {
+    "": {
+      "model": "breachable:block/bad_composition"
+    }
+  }
+}

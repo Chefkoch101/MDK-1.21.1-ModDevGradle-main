@@ -49,6 +49,8 @@ public class ReconDroneEntity extends Mob {
             SynchedEntityData.defineId(ReconDroneEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> DATA_SCAN_CD =
             SynchedEntityData.defineId(ReconDroneEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Boolean> DATA_HACKED =
+            SynchedEntityData.defineId(ReconDroneEntity.class, EntityDataSerializers.BOOLEAN);
 
     @Nullable
     protected UUID ownerUuid;
@@ -92,11 +94,17 @@ public class ReconDroneEntity extends Mob {
         builder.define(DATA_ACTIVE, false);
         builder.define(DATA_JUMP_CD, 0);
         builder.define(DATA_SCAN_CD, 0);
+        builder.define(DATA_HACKED, false);
     }
 
     public void configureOwner(Player owner) {
         this.ownerUuid = owner.getUUID();
-        this.teamName = owner.getTeam() != null ? owner.getTeam().getName() : "";
+        String mt = MatchManager.getPlayerTeam(owner.getUUID());
+        if ("ATK".equals(mt) || "DEF".equals(mt)) {
+            this.teamName = mt;
+        } else {
+            this.teamName = owner.getTeam() != null ? owner.getTeam().getName() : "";
+        }
         double maxHp = BreachConfig.DRONE_HEALTH.get();
         var attr = this.getAttribute(Attributes.MAX_HEALTH);
         if (attr != null) {
@@ -113,6 +121,18 @@ public class ReconDroneEntity extends Mob {
     public void setJammed(boolean jammed) { this.entityData.set(DATA_JAMMED, jammed); }
 
     public boolean isCameraActive() { return this.entityData.get(DATA_ACTIVE); }
+    public boolean isHacked() { return this.entityData.get(DATA_HACKED); }
+
+    public void hijackToNewOwner(@Nullable UUID newOwner, String newTeam) {
+        this.ownerUuid = newOwner;
+        this.teamName = newTeam != null ? newTeam : "";
+        this.entityData.set(DATA_HACKED, true);
+        this.setCameraActive(false);
+        this.inputForward = 0.0f;
+        this.inputStrafe = 0.0f;
+        this.inputJump = false;
+        this.inputTimeoutTicks = 0;
+    }
     public void setCameraActive(boolean active) { this.entityData.set(DATA_ACTIVE, active); }
 
     public int getJumpCooldown() { return this.entityData.get(DATA_JUMP_CD); }
@@ -150,8 +170,15 @@ public class ReconDroneEntity extends Mob {
     public boolean canPlayerPilot(Player player) {
         if (player.getAbilities().instabuild) return true;
         if (ownerUuid != null && ownerUuid.equals(player.getUUID())) return true;
-        if (!teamName.isEmpty() && player.getTeam() != null && teamName.equals(player.getTeam().getName())) {
-            return true;
+        if (!teamName.isEmpty()) {
+            String mTeam = MatchManager.getPlayerTeam(player.getUUID());
+            if ("ATK".equals(mTeam) || "DEF".equals(mTeam)) {
+                return teamName.equals(mTeam);
+            }
+            if (player.getTeam() != null) {
+                return teamName.equals(player.getTeam().getName());
+            }
+            return false;
         }
         return ownerUuid == null;
     }
@@ -208,7 +235,14 @@ public class ReconDroneEntity extends Mob {
 
             boolean isPlayer = target instanceof Player;
             if (!isPlayer && !isEnemyShell && !scanMobs) continue;
-            if (isPlayer && pilotTeam != null && pilotTeam.equals(target.getTeam())) continue;
+            if (isPlayer) {
+                String pilotMatchSide = MatchManager.getPlayerTeam(pilot.getUUID());
+                String targetMatchSide = MatchManager.getPlayerTeam(target.getUUID());
+                if (("ATK".equals(pilotMatchSide) || "DEF".equals(pilotMatchSide)) && pilotMatchSide.equals(targetMatchSide)) {
+                    continue;
+                }
+                if (pilotTeam != null && pilotTeam.equals(target.getTeam())) continue;
+            }
 
             Vec3 targetCenter = target.position().add(0, target.getBbHeight() * 0.6, 0);
             Vec3 toTarget = targetCenter.subtract(eye);
@@ -381,6 +415,9 @@ public class ReconDroneEntity extends Mob {
         if (!canPlayerPilot(player)) {
             return InteractionResult.PASS;
         }
+        if (isHacked() && !player.getAbilities().instabuild) {
+            return InteractionResult.PASS;
+        }
 
         DroneManager.onDroneRemoved(serverLevel, this, false);
         this.discard();
@@ -460,6 +497,7 @@ public class ReconDroneEntity extends Mob {
         super.addAdditionalSaveData(tag);
         if (ownerUuid != null) tag.putUUID("DroneOwner", ownerUuid);
         if (!teamName.isEmpty()) tag.putString("DroneTeam", teamName);
+        tag.putBoolean("DroneHacked", isHacked());
         tag.putInt("JumpCd", jumpCooldownTicks);
         tag.putInt("ScanCd", scanCooldownTicks);
     }
@@ -469,6 +507,7 @@ public class ReconDroneEntity extends Mob {
         super.readAdditionalSaveData(tag);
         ownerUuid = tag.hasUUID("DroneOwner") ? tag.getUUID("DroneOwner") : null;
         teamName = tag.getString("DroneTeam");
+        this.entityData.set(DATA_HACKED, tag.getBoolean("DroneHacked"));
         jumpCooldownTicks = tag.getInt("JumpCd");
         scanCooldownTicks = tag.getInt("ScanCd");
         this.entityData.set(DATA_JUMP_CD, jumpCooldownTicks);

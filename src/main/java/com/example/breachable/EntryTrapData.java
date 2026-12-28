@@ -27,8 +27,8 @@ public class EntryTrapData extends SavedData {
         final Direction beamDir;
         final int side;
         @Nullable
-        final UUID ownerUuid;
-        final String teamName;
+        UUID ownerUuid;
+        String teamName;
         int mountTicksRemaining;
         int mountTotalTicks;
         int triggerTicksRemaining;
@@ -64,6 +64,11 @@ public class EntryTrapData extends SavedData {
         public String teamName() { return teamName; }
         public boolean isArmed() { return mountTicksRemaining <= 0; }
         public boolean isTriggered() { return triggerTicksRemaining >= 0; }
+
+        public void setOwnerAndTeam(@Nullable UUID newOwner, String newTeam) {
+            this.ownerUuid = newOwner;
+            this.teamName = newTeam != null ? newTeam : "";
+        }
     }
 
     private final Long2ObjectOpenHashMap<TrapEntry> traps = new Long2ObjectOpenHashMap<>();

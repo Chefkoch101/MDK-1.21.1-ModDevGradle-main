@@ -2,6 +2,9 @@ package com.example.breachable;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.core.Direction;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
@@ -48,6 +51,7 @@ import org.joml.Vector3f;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -57,6 +61,8 @@ import java.util.UUID;
 public final class MatchManager {
     public enum Phase {
         LOBBY,
+        MAP_SELECT,
+        BANNING,
         CHOOSING,
         PREP,
         ACTION,
@@ -90,9 +96,20 @@ public final class MatchManager {
     private static final Map<UUID, ArenaData.SpawnPoint> ROUND_ANCHOR = new HashMap<>();
     private static final Set<UUID> ALIVE_THIS_ROUND = new HashSet<>();
     private static final Set<UUID> READY_IN_CHOOSING = new HashSet<>();
+    private static final Set<String> BANNED_KITS = new LinkedHashSet<>();
+    private static final Map<UUID, String> BAN_VOTES = new HashMap<>();
+    private static final List<String> MAP_CANDIDATES = new ArrayList<>();
+    private static final Map<UUID, String> MAP_VOTES = new HashMap<>();
+    private static boolean pendingBanAfterMapSelect = false;
+    private static boolean mapSelectedForUpcomingRound = false;
+    private static final Map<UUID, UUID> SPECTATE_TARGET = new HashMap<>();
+    private static final Map<UUID, String> DEF_SITE_VOTES = new HashMap<>();
+    private static final Set<String> LOCKED_SITE_PAIRS = new LinkedHashSet<>();
+    private static String activeSitePairName = "";
+    private static boolean bombsLocatedThisRound = false;
 
     // Match Bots (solo testing & multiplayer team fill with random kits)
-    public static final int MAX_BOTS_PER_TEAM = 5;
+    public static final int MAX_BOTS_PER_TEAM = 64;
     private static int atkBotCount = 0;
     private static int defBotCount = 0;
     private static final Map<UUID, String> BOT_TEAM = new HashMap<>();
@@ -114,10 +131,111 @@ public final class MatchManager {
     private MatchManager() {}
 
     public static Phase getPhase() { return phase; }
+    public static int getRoundNumber() { return roundNumber; }
     public static boolean isMatchRunning() { return phase != Phase.LOBBY; }
+    public static boolean isPlayerAliveInRound(UUID playerId) { return ALIVE_THIS_ROUND.contains(playerId); }
+    public static String getActiveRoundKit(UUID id) { return ROUND_ACTIVE_KIT.getOrDefault(id, ""); }
+
+    public static String getActiveSitePairName() {
+        return activeSitePairName;
+    }
+
+    /** Returns true if targetUuid has been identified on viewer's team roster during the current round. */
+    public static boolean isTargetRevealedToPlayer(UUID viewerUuid, UUID targetUuid) {
+        String side = getPlayerTeam(viewerUuid);
+        if ("ATK".equals(side)) return REVEALED_TO_ATK.contains(targetUuid);
+        if ("DEF".equals(side)) return REVEALED_TO_DEF.contains(targetUuid);
+        return true;
+    }
+
+    public static boolean areBombsLocatedThisRound() {
+        return bombsLocatedThisRound;
+    }
+
+    /** Normalized global config override: "ARENA" (default), "PAIRS", or "LEGACY". */
+    public static String getGlobalSiteSystemOverride() {
+        String raw = Wave8Config.SITE_PAIR_GLOBAL_MODE.get();
+        if ("PAIRS".equalsIgnoreCase(raw)) return "PAIRS";
+        if ("LEGACY".equalsIgnoreCase(raw)) return "LEGACY";
+        return "ARENA";
+    }
+
+    /** Resolves whether the given arena currently uses Site Pairs (true) or Legacy Sites (false). */
+    public static boolean usesSitePairs(@Nullable ArenaData.ArenaConfig arena) {
+        if (arena == null) return false;
+        String override = getGlobalSiteSystemOverride();
+        if ("PAIRS".equals(override)) return true;
+        if ("LEGACY".equals(override)) return false;
+        return "PAIRS".equalsIgnoreCase(arena.siteSystemMode);
+    }
+
+    /**
+     * Returns ONLY the active round's chosen PlantSites (Site A & Site B of the single active SitePair
+     * when Site Pairs mode is active, or legacy arena.plantSites when Legacy mode is active).
+     */
+    public static List<ArenaData.PlantSite> getActiveRoundPlantSites(@Nullable ArenaData.ArenaConfig arena) {
+        if (arena == null || !"BOMB".equals(arena.gameMode)) return List.of();
+        if (usesSitePairs(arena)) {
+            if (!activeSitePairName.isEmpty()) {
+                ArenaData.SitePair pair = arena.findSitePair(activeSitePairName);
+                if (pair != null && pair.isComplete()) {
+                    return pair.getSites();
+                }
+            }
+            // Outside an active round, never unlock all site pairs for planting
+            if (phase != Phase.PREP && phase != Phase.ACTION && phase != Phase.PLANTED) {
+                return List.of();
+            }
+            // Safety fallback during active round: lock in the first unlocked pair (still only ONE pair!)
+            List<ArenaData.SitePair> playable = arena.getPlayableSitePairs();
+            for (ArenaData.SitePair p : playable) {
+                if (!LOCKED_SITE_PAIRS.contains(p.name)) {
+                    activeSitePairName = p.name;
+                    return p.getSites();
+                }
+            }
+            if (!playable.isEmpty()) {
+                activeSitePairName = playable.get(0).name;
+                return playable.get(0).getSites();
+            }
+            return List.of();
+        }
+        return arena.plantSites;
+    }
+
+    /** Returns the effective Defender SpawnPoints for the current round (chosen SitePair or legacy defSpawns). */
+    public static List<ArenaData.SpawnPoint> getEffectiveDefSpawnsForRound(ArenaData.ArenaConfig arena) {
+        if (usesSitePairs(arena)) {
+            if (!activeSitePairName.isEmpty()) {
+                ArenaData.SitePair pair = arena.findSitePair(activeSitePairName);
+                if (pair != null && pair.isComplete()) {
+                    return pair.getEffectiveDefSpawns(arena.defSpawns);
+                }
+            }
+            List<ArenaData.SitePair> playable = arena.getPlayableSitePairs();
+            if (!playable.isEmpty()) {
+                return playable.get(0).getEffectiveDefSpawns(arena.defSpawns);
+            }
+        }
+        return arena.defSpawns;
+    }
+    public static String getSelectedKitForPlayer(UUID id) { return PLAYER_KIT.getOrDefault(id, ""); }
+    public static int[] getSpectateAllyIndexInfo(ServerLevel level, ServerPlayer viewer, UUID targetId) {
+        String side = getPlayerTeam(viewer.getUUID());
+        if (!side.equals("ATK") && !side.equals("DEF")) return new int[]{0, 0};
+        List<Entity> allies = findLivingAllies(level, side, viewer.getUUID());
+        for (int i = 0; i < allies.size(); i++) {
+            if (allies.get(i).getUUID().equals(targetId)) {
+                return new int[]{i + 1, allies.size()};
+            }
+        }
+        return new int[]{0, allies.size()};
+    }
     @Nullable public static BlockPos getPlantedDefuserPos() { return plantedDefuserPos; }
     public static int getAtkBotCount() { return atkBotCount; }
     public static int getDefBotCount() { return defBotCount; }
+    public static boolean isMatchBotId(UUID id) { return BOT_TEAM.containsKey(id); }
+    public static boolean isKitBanned(String kitName) { return kitName != null && BANNED_KITS.contains(kitName); }
 
     public static void setMatchBotCounts(ServerLevel level, int atk, int def) {
         atkBotCount = Mth.clamp(atk, 0, MAX_BOTS_PER_TEAM);
@@ -139,12 +257,33 @@ public final class MatchManager {
         return !"N/A".equals(getPlayerTeam(playerId));
     }
 
+    public static void clearDroppedDefusers(@Nullable ServerLevel level) {
+        if (level == null) return;
+        Iterable<ServerLevel> levels = (level.getServer() != null)
+                ? level.getServer().getAllLevels()
+                : List.of(level);
+        for (ServerLevel lvl : levels) {
+            List<ItemEntity> droppedDefusers = new ArrayList<>();
+            for (Entity e : lvl.getAllEntities()) {
+                if (e instanceof ItemEntity ie
+                        && !ie.getItem().isEmpty()
+                        && ie.getItem().getItem() instanceof DefuserItem) {
+                    droppedDefusers.add(ie);
+                }
+            }
+            for (ItemEntity ie : droppedDefusers) {
+                ie.discard();
+            }
+        }
+    }
+
     public static void clearRuntimeState(@Nullable ServerLevel level) {
         if (plantedDefuserPos != null && level != null) {
             if (level.getBlockState(plantedDefuserPos).getBlock() instanceof DefuserBlock) {
                 level.setBlock(plantedDefuserPos, Blocks.AIR.defaultBlockState(), 3);
             }
         }
+        clearDroppedDefusers(level);
         plantedDefuserPos = null;
         plantedSiteName = "";
         defusingPlayerUuid = null;
@@ -221,6 +360,32 @@ public final class MatchManager {
             }
         }
 
+        List<String> bannedList = new ArrayList<>(BANNED_KITS);
+        String myBanVote = BAN_VOTES.getOrDefault(player.getUUID(), "__NONE__");
+        List<String> teamBanVotes = buildTeamBanVoteSummary(targetLevel, myTeam);
+
+        String mapSelectMode = normalizeMapSelectMode();
+        List<String> mapCandidates = new ArrayList<>(MAP_CANDIDATES);
+        String myMapVote = MAP_VOTES.getOrDefault(player.getUUID(), "");
+        List<String> mapVoteCounts = buildMapVoteSummary(targetLevel, myTeam, mapSelectMode);
+
+        List<String> sitePairSummaries = new ArrayList<>();
+        if (arena != null) {
+            for (ArenaData.SitePair pair : arena.sitePairs) {
+                sitePairSummaries.add(pair.name + "|" + (pair.siteA != null ? "1" : "0")
+                        + "|" + (pair.siteB != null ? "1" : "0") + "|" + pair.defSpawns.size());
+            }
+        }
+        List<String> lockedPairsList = new ArrayList<>(LOCKED_SITE_PAIRS);
+        String mySiteVote = DEF_SITE_VOTES.getOrDefault(player.getUUID(), "");
+        List<String> siteVoteCounts = buildDefSiteVoteSummary(targetLevel, arena);
+        List<String> defaultCamNames = new ArrayList<>();
+        if (arena != null) {
+            for (ArenaData.DefaultCam cam : arena.defaultCams) {
+                defaultCamNames.add(cam.name() + " (" + cam.attachBlock().getX() + "," + cam.attachBlock().getY() + "," + cam.attachBlock().getZ() + ")");
+            }
+        }
+
         MatchSyncPayload payload = new MatchSyncPayload(
                 openGui,
                 player.hasPermissions(2),
@@ -249,11 +414,28 @@ public final class MatchManager {
                 defSpawns,
                 sites,
                 atkBotCount,
-                defBotCount
+                defBotCount,
+                bannedList,
+                myBanVote,
+                teamBanVotes,
+                mapSelectMode,
+                mapCandidates,
+                myMapVote,
+                mapVoteCounts,
+                sitePairSummaries,
+                lockedPairsList,
+                mySiteVote,
+                siteVoteCounts,
+                activeSitePairName,
+                defaultCamNames,
+                arena != null ? ArenaData.ArenaConfig.normalizeSiteSystemMode(arena.siteSystemMode) : "PAIRS",
+                usesSitePairs(arena),
+                getGlobalSiteSystemOverride()
         );
         PacketDistributor.sendToPlayer(player, payload);
         if (openGui) {
             sendArenaMapToPlayer(targetLevel, player, "AUTO", null, myTeam);
+            PacketDistributor.sendToPlayer(player, CareerStatsStore.buildPayload(player.getUUID(), player.getGameProfile().getName(), "POINTS"));
         }
     }
 
@@ -267,6 +449,10 @@ public final class MatchManager {
         switch (act) {
             case "REFRESH" -> {
                 sendSyncToPlayer(level, player, false);
+                return;
+            }
+            case "OPEN_MENU" -> {
+                sendSyncToPlayer(level, player, true);
                 return;
             }
             case "REQUEST_MAP" -> {
@@ -314,9 +500,13 @@ public final class MatchManager {
                         PLAYER_KIT.remove(player.getUUID());
                     }
                 }
+                if (side.equals("N/A") || side.equals("SPEC")) {
+                    TacticalInventoryManager.deactivateForPlayer(player);
+                }
                 if (side.equals("N/A")) {
                     ALIVE_THIS_ROUND.remove(player.getUUID());
                     READY_IN_CHOOSING.remove(player.getUUID());
+        SPECTATE_TARGET.remove(player.getUUID());
                     SquadManager.clearForLeader(level, player.getUUID());
                     if (bossBar != null) bossBar.removePlayer(player);
                     PacketDistributor.sendToPlayer(player, MatchRosterPayload.hide());
@@ -332,12 +522,112 @@ public final class MatchManager {
                 }
                 return;
             }
+            case "SANITY_EXTEND_RELOAD" -> {
+                try {
+                    long extraMs = Long.parseLong(a1);
+                    SanityManager.handleClientReloadExtendRequest(player, extraMs);
+                } catch (NumberFormatException ignored) {}
+                return;
+            }
+            case "SPECTATE_CYCLE" -> {
+                if (!Wave8Config.SPECTATE_LOCK_ENABLED.get()) return;
+                if (phase != Phase.PREP && phase != Phase.ACTION && phase != Phase.PLANTED) return;
+                String myTeam = getPlayerTeam(player.getUUID());
+                if (!myTeam.equals("ATK") && !myTeam.equals("DEF")) return;
+                if (ALIVE_THIS_ROUND.contains(player.getUUID()) || !player.isSpectator()) return;
+                int delta = "PREV".equalsIgnoreCase(a1) ? -1 : 1;
+                lockDeadPlayerToTeammate(matchLevel != null ? matchLevel : level, player, delta, true);
+                return;
+            }
+            case "REQUEST_STATS" -> {
+                String sort = a1.isEmpty() ? "POINTS" : a1;
+                PacketDistributor.sendToPlayer(player, CareerStatsStore.buildPayload(player.getUUID(), player.getGameProfile().getName(), sort));
+                return;
+            }
+            case "VOTE_MAP" -> {
+                if (phase != Phase.MAP_SELECT) return;
+                String myTeam = getPlayerTeam(player.getUUID());
+                if (!myTeam.equals("ATK") && !myTeam.equals("DEF")) return;
+                if (!MAP_CANDIDATES.contains(a1)) return;
+                MAP_VOTES.put(player.getUUID(), a1);
+                player.playNotifySound(SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.7f, 1.2f);
+                broadcastSync(level);
+                return;
+            }
+            case "OPEN_WEAPON_MOD" -> {
+                String targetKit = a1.isEmpty() ? PLAYER_KIT.getOrDefault(player.getUUID(), "") : a1;
+                WeaponModManager.openForPlayer(level, player, targetKit, true);
+                return;
+            }
+            case "VOTE_BAN" -> {
+                if (phase != Phase.BANNING) return;
+                String myTeam = getPlayerTeam(player.getUUID());
+                if (!myTeam.equals("ATK") && !myTeam.equals("DEF")) return;
+                if (!a1.isEmpty()) {
+                    if (!data.getKits().containsKey(a1) || BANNED_KITS.contains(a1)) return;
+                    BAN_VOTES.put(player.getUUID(), a1);
+                } else {
+                    BAN_VOTES.put(player.getUUID(), ""); // Explicit NO BAN vote
+                }
+                player.playNotifySound(SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.7f, 1.15f);
+                broadcastSync(level);
+                return;
+            }
+            case "RANDOM_KIT" -> {
+                if (phase == Phase.BANNING) return;
+                String myTeam = getPlayerTeam(player.getUUID());
+                boolean isCombatTeam = myTeam.equals("ATK") || myTeam.equals("DEF");
+                boolean uniqueKits = BreachConfig.MATCH_UNIQUE_KITS_PER_TEAM.get();
+                String currentKit = PLAYER_KIT.getOrDefault(player.getUUID(), "");
+
+                List<ArenaData.KitDefinition> candidates = new ArrayList<>();
+                for (ArenaData.KitDefinition kit : data.getKits().values()) {
+                    if (BANNED_KITS.contains(kit.name)) continue;
+                    if (isCombatTeam && !kit.allowedFor(myTeam)) continue;
+                    if (uniqueKits && isCombatTeam && !getKitOwnerOnTeam(level, myTeam, kit.name, player.getUUID()).isEmpty()) {
+                        continue;
+                    }
+                    candidates.add(kit);
+                }
+
+                if (candidates.isEmpty()) {
+                    player.displayClientMessage(Component.translatable("msg.breachable.random_kit_none"), true);
+                    player.playNotifySound(SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.PLAYERS, 0.7f, 0.55f);
+                    return;
+                }
+
+                // Prefer rolling a different kit if more than 1 valid option is available
+                List<ArenaData.KitDefinition> pool = candidates;
+                if (candidates.size() > 1 && !currentKit.isEmpty()) {
+                    List<ArenaData.KitDefinition> others = new ArrayList<>();
+                    for (ArenaData.KitDefinition k : candidates) {
+                        if (!k.name.equals(currentKit)) others.add(k);
+                    }
+                    if (!others.isEmpty()) pool = others;
+                }
+
+                ArenaData.KitDefinition picked = pool.get(BOT_RNG.nextInt(pool.size()));
+                PLAYER_KIT.put(player.getUUID(), picked.name);
+                player.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.75f, 1.38f);
+                player.displayClientMessage(Component.translatable("msg.breachable.random_kit_picked", picked.name), true);
+                broadcastSync(level);
+                if (phase == Phase.CHOOSING || phase == Phase.BANNING || phase == Phase.MAP_SELECT) {
+                    broadcastRoster(level);
+                }
+                return;
+            }
             case "SELECT_KIT" -> {
                 if (a1.isEmpty()) {
                     PLAYER_KIT.remove(player.getUUID());
                 } else {
                     ArenaData.KitDefinition kit = data.getKits().get(a1);
                     if (kit == null) return;
+                    if (BANNED_KITS.contains(kit.name)) {
+                        player.displayClientMessage(Component.translatable("msg.breachable.kit_banned", kit.name), true);
+                        player.playNotifySound(SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.PLAYERS, 0.7f, 0.55f);
+                        sendSyncToPlayer(level, player, false);
+                        return;
+                    }
                     String myTeam = getPlayerTeam(player.getUUID());
                     if ((myTeam.equals("ATK") || myTeam.equals("DEF")) && !kit.allowedFor(myTeam)) {
                         player.displayClientMessage(Component.translatable("msg.breachable.kit_wrong_team", kit.team), true);
@@ -357,13 +647,13 @@ public final class MatchManager {
                 player.playNotifySound(SoundEvents.ARMOR_EQUIP_IRON.value(), SoundSource.PLAYERS, 0.7f, 1.25f);
                 // Broadcast so teammates immediately see the updated character lock state & top roster
                 broadcastSync(level);
-                if (phase == Phase.CHOOSING) {
+                if (phase == Phase.CHOOSING || phase == Phase.BANNING || phase == Phase.MAP_SELECT) {
                     broadcastRoster(level);
                 }
                 return;
             }
             case "PLAYER_READY" -> {
-                if (phase != Phase.CHOOSING) return;
+                if (phase != Phase.CHOOSING && phase != Phase.BANNING && phase != Phase.MAP_SELECT) return;
                 String myTeam = getPlayerTeam(player.getUUID());
                 if (!myTeam.equals("ATK") && !myTeam.equals("DEF")) return;
                 boolean added = READY_IN_CHOOSING.add(player.getUUID());
@@ -374,6 +664,25 @@ public final class MatchManager {
                     player.playNotifySound(SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.6f, 0.9f);
                 }
                 checkAllReadyInChoosing(level);
+                return;
+            }
+            case "VOTE_SITE_PAIR" -> {
+                if ("DEF".equals(PLAYER_TEAM.get(player.getUUID())) || player.hasPermissions(2)) {
+                    ArenaData.ArenaConfig arena = data.getSelectedArena();
+                    if (arena != null && usesSitePairs(arena)) {
+                        ArenaData.SitePair pair = arena.findSitePair(a1);
+                        if (pair != null && pair.isComplete()) {
+                            if (LOCKED_SITE_PAIRS.contains(pair.name)) {
+                                player.displayClientMessage(Component.translatable("msg.breachable.site_pair_locked", pair.name), true);
+                                player.playNotifySound(SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.PLAYERS, 0.65f, 0.6f);
+                            } else {
+                                DEF_SITE_VOTES.put(player.getUUID(), pair.name);
+                                player.playNotifySound(SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.7f, 1.4f);
+                                broadcastSync(level);
+                            }
+                        }
+                    }
+                }
                 return;
             }
             case "SELECT_SPAWN" -> {
@@ -431,6 +740,26 @@ public final class MatchManager {
                     data.markDirty();
                 }
             }
+            case "TOGGLE_SITE_MODE" -> {
+                ArenaData.ArenaConfig arena = data.getSelectedArena();
+                if (arena != null) {
+                    String nextMode = "LEGACY".equalsIgnoreCase(arena.siteSystemMode) ? "PAIRS" : "LEGACY";
+                    arena.siteSystemMode = nextMode;
+                    data.markDirty();
+                    if (phase == Phase.LOBBY) {
+                        DEF_SITE_VOTES.clear();
+                        LOCKED_SITE_PAIRS.clear();
+                        activeSitePairName = "";
+                    }
+                    String globalOv = getGlobalSiteSystemOverride();
+                    if (!"ARENA".equals(globalOv)) {
+                        player.displayClientMessage(Component.translatable("msg.breachable.site_mode_set_overridden", nextMode, globalOv), false);
+                    } else {
+                        player.displayClientMessage(Component.translatable("msg.breachable.site_mode_set", arena.name, nextMode), true);
+                    }
+                    player.playNotifySound(SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.7f, 1.35f);
+                }
+            }
             case "SET_LOBBY" -> {
                 ArenaData.ArenaConfig arena = getOrEnsureArena(data);
                 arena.lobbySpawn = captureSpawn("Lobby", player);
@@ -471,10 +800,13 @@ public final class MatchManager {
                 String siteName = a1.isEmpty() ? defaultName : ArenaData.sanitizeId(a1);
                 double radius = BreachConfig.MATCH_DEFAULT_SITE_RADIUS.get();
                 if (!a2.isEmpty()) {
-                    try { radius = Mth.clamp(Double.parseDouble(a2), 2.0, 20.0); } catch (NumberFormatException ignored) {}
+                    try { radius = Mth.clamp(Double.parseDouble(a2), 0.5, 512.0); } catch (NumberFormatException ignored) {}
                 }
                 arena.plantSites.removeIf(s -> s.name().equalsIgnoreCase(siteName));
                 arena.plantSites.add(new ArenaData.PlantSite(siteName, player.blockPosition(), radius));
+                if (arena.sitePairs.isEmpty()) {
+                    arena.siteSystemMode = "LEGACY";
+                }
                 data.markDirty();
                 player.displayClientMessage(Component.translatable("msg.breachable.site_set", siteName, String.format("%.1f", radius)), true);
             }
@@ -504,6 +836,64 @@ public final class MatchManager {
                         player.displayClientMessage(Component.translatable("msg.breachable.sites_cleared", cleared), true);
                         player.playNotifySound(SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.6f, 0.75f);
                     }
+                }
+            }
+            case "CREATE_SITE_PAIR" -> {
+                ArenaData.SitePair pair = createOrGetSitePair(level, a1);
+                if (pair != null) {
+                    player.displayClientMessage(Component.translatable("msg.breachable.site_pair_created", pair.name), true);
+                    player.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.6f, 1.45f);
+                }
+            }
+            case "SET_PAIR_SITE_A" -> {
+                ArenaData.SitePair pair = setSitePairBomb(level, player, a1, true, null);
+                if (pair != null) {
+                    player.displayClientMessage(Component.translatable("msg.breachable.site_pair_point_set", pair.name, "A"), true);
+                    player.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.65f, 1.5f);
+                }
+            }
+            case "SET_PAIR_SITE_B" -> {
+                ArenaData.SitePair pair = setSitePairBomb(level, player, a1, false, null);
+                if (pair != null) {
+                    player.displayClientMessage(Component.translatable("msg.breachable.site_pair_point_set", pair.name, "B"), true);
+                    player.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.65f, 1.5f);
+                }
+            }
+            case "ADD_PAIR_SPAWN" -> {
+                ArenaData.SitePair pair = addSitePairDefSpawn(level, player, a1);
+                if (pair != null) {
+                    player.displayClientMessage(Component.translatable("msg.breachable.site_pair_spawn_added", pair.name, pair.defSpawns.size()), true);
+                    player.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.6f, 1.35f);
+                }
+            }
+            case "CLEAR_PAIR_SPAWNS" -> {
+                int cleared = clearSitePairDefSpawns(level, a1);
+                player.displayClientMessage(Component.translatable("msg.breachable.site_pair_spawns_cleared", a1, cleared), true);
+            }
+            case "ADD_DEFAULT_CAM" -> {
+                ArenaData.DefaultCam cam = addDefaultCamFromLook(level, player, a1);
+                if (cam != null) {
+                    player.displayClientMessage(Component.translatable("msg.breachable.default_cam_added", cam.name()), true);
+                    player.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.65f, 1.55f);
+                } else {
+                    player.displayClientMessage(Component.translatable("msg.breachable.create_arena_first"), true);
+                }
+            }
+            case "DELETE_DEFAULT_CAM" -> {
+                String removed = deleteDefaultCamByNameOrNumber(level, a1);
+                if (removed != null) {
+                    player.displayClientMessage(Component.translatable("msg.breachable.default_cam_deleted", removed), true);
+                    player.playNotifySound(SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.6f, 0.8f);
+                }
+            }
+            case "CLEAR_DEFAULT_CAMS" -> {
+                int n = clearDefaultCams(level);
+                player.displayClientMessage(Component.translatable("msg.breachable.default_cams_cleared", n), true);
+            }
+            case "DELETE_SITE_PAIR" -> {
+                if (deleteSitePair(level, a1)) {
+                    player.displayClientMessage(Component.translatable("msg.breachable.site_pair_deleted", a1), true);
+                    player.playNotifySound(SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.6f, 0.8f);
                 }
             }
             case "SAVE_KIT" -> {
@@ -603,6 +993,8 @@ public final class MatchManager {
             case "SKIP_PHASE" -> skipCurrentPhase(level);
             case "RESET_MAP" -> {
                 int count = ResetData.get(level).restoreAll(level);
+                Wave8ResetHelper.resetAll(level);
+        SanityManager.resetAll(level);
                 player.displayClientMessage(Component.translatable("msg.breachable.map_reset", count), false);
             }
             default -> {}
@@ -626,13 +1018,21 @@ public final class MatchManager {
             if (initiator != null) initiator.displayClientMessage(Component.translatable("msg.breachable.create_arena_first"), false);
             return false;
         }
-        if (arena.atkSpawns.isEmpty() || arena.defSpawns.isEmpty()) {
+        boolean usePairs = usesSitePairs(arena);
+        boolean hasDefPositions = usePairs ? (arena.hasPlayableSitePairs() || !arena.defSpawns.isEmpty()) : !arena.defSpawns.isEmpty();
+        if (arena.atkSpawns.isEmpty() || !hasDefPositions) {
             if (initiator != null) initiator.displayClientMessage(Component.translatable("msg.breachable.need_spawns"), false);
             return false;
         }
-        if (arena.gameMode.equals("BOMB") && arena.plantSites.isEmpty()) {
-            if (initiator != null) initiator.displayClientMessage(Component.translatable("msg.breachable.need_plant_site"), false);
-            return false;
+        if (arena.gameMode.equals("BOMB")) {
+            if (usePairs && !arena.hasPlayableSitePairs()) {
+                if (initiator != null) initiator.displayClientMessage(Component.translatable("msg.breachable.need_site_pair"), false);
+                return false;
+            }
+            if (!usePairs && arena.plantSites.isEmpty()) {
+                if (initiator != null) initiator.displayClientMessage(Component.translatable("msg.breachable.need_plant_site"), false);
+                return false;
+            }
         }
 
         matchLevel = level;
@@ -678,8 +1078,33 @@ public final class MatchManager {
             }
         }
 
+        BANNED_KITS.clear();
+        DEF_SITE_VOTES.values().removeIf(pn -> arena.findSitePair(pn) == null);
+        LOCKED_SITE_PAIRS.clear();
+        activeSitePairName = "";
+        bombsLocatedThisRound = false;
+        BAN_VOTES.clear();
+        MAP_CANDIDATES.clear();
+        MAP_VOTES.clear();
+        pendingBanAfterMapSelect = false;
+        mapSelectedForUpcomingRound = false;
+        KillfeedPayload.broadcastClear(level);
         ensureBossBar(level);
-        startNextRound(level);
+        MAP_CANDIDATES.clear();
+        MAP_VOTES.clear();
+        mapSelectedForUpcomingRound = false;
+        List<ArenaData.ArenaConfig> playableArenas = findPlayableArenas(data);
+        if (Wave8Config.MAP_SELECT_ENABLED.get()
+                && Wave8Config.MAP_SELECT_SECONDS.get() > 0
+                && playableArenas.size() >= Math.max(2, Wave8Config.MAP_SELECT_MIN_ARENAS.get())) {
+            beginMapSelectPhase(level, data, playableArenas, true);
+        } else if (Wave8Config.BAN_PHASE_ENABLED.get()
+                && Wave8Config.BAN_PHASE_SECONDS.get() > 0
+                && data.getKits().size() >= 2) {
+            beginBanPhase(level, arena);
+        } else {
+            startNextRound(level);
+        }
         return true;
     }
 
@@ -694,11 +1119,20 @@ public final class MatchManager {
         ALIVE_THIS_ROUND.clear();
         ROUND_ANCHOR.clear();
         READY_IN_CHOOSING.clear();
+        BANNED_KITS.clear();
+        BAN_VOTES.clear();
+        bombsLocatedThisRound = false;
+        broadcastBombSiteMarkers(lvl);
+        TacticalInventoryManager.deactivateAll(lvl.getServer());
+        releaseAllSpectateLocks(lvl);
+        KingManager.clearRoundState(lvl);
         ROUND_ACTIVE_KIT.clear();
         REVEALED_TO_ATK.clear();
         REVEALED_TO_DEF.clear();
         clearMatchBots(lvl);
         MatchStatsTracker.clearAll(lvl);
+        KillfeedPayload.broadcastClear(lvl);
+        SanityManager.resetAll(lvl);
         broadcastRoster(lvl);
 
         if (bossBar != null) {
@@ -717,6 +1151,7 @@ public final class MatchManager {
             FootprintManager.clearAll(lvl);
             SquadManager.clearAll(lvl);
         }
+        Wave8ResetHelper.resetAll(lvl);
 
         ArenaData.ArenaConfig arena = ArenaData.get(lvl).getSelectedArena();
         for (ServerPlayer sp : new ArrayList<>(lvl.getServer().getPlayerList().getPlayers())) {
@@ -740,8 +1175,361 @@ public final class MatchManager {
         phaseTicksRemaining = 1;
     }
 
+    private static String normalizeMapSelectMode() {
+        String raw = Wave8Config.MAP_SELECT_MODE.get();
+        return "VOTE".equalsIgnoreCase(raw) ? "VOTE" : "BAN";
+    }
+
+    private static List<ArenaData.ArenaConfig> findPlayableArenas(ArenaData data) {
+        List<ArenaData.ArenaConfig> playable = new ArrayList<>();
+        for (ArenaData.ArenaConfig a : data.getArenas().values()) {
+            boolean up = usesSitePairs(a);
+            if (a.atkSpawns.isEmpty() || (up ? (!a.hasPlayableSitePairs() && a.defSpawns.isEmpty()) : a.defSpawns.isEmpty())) continue;
+            if (a.gameMode.equals("BOMB") && (up ? !a.hasPlayableSitePairs() : a.plantSites.isEmpty())) continue;
+            playable.add(a);
+        }
+        return playable;
+    }
+
+    private static List<String> buildMapVoteSummary(ServerLevel level, String viewerTeam, String mode) {
+        if (phase != Phase.MAP_SELECT) return List.of();
+        Map<String, Integer> counts = new HashMap<>();
+        boolean filterTeam = "BAN".equals(mode) && (viewerTeam.equals("ATK") || viewerTeam.equals("DEF"));
+        for (Map.Entry<UUID, String> e : MAP_VOTES.entrySet()) {
+            if (filterTeam && !viewerTeam.equals(getPlayerTeam(e.getKey()))) continue;
+            String mapName = e.getValue();
+            if (mapName != null && !mapName.isEmpty()) {
+                counts.merge(mapName, 1, Integer::sum);
+            }
+        }
+        List<String> out = new ArrayList<>(counts.size());
+        for (Map.Entry<String, Integer> e : counts.entrySet()) {
+            out.add(e.getKey() + ":" + e.getValue());
+        }
+        return out;
+    }
+
+    private static void beginMapSelectPhase(
+            ServerLevel level,
+            ArenaData data,
+            List<ArenaData.ArenaConfig> playable,
+            boolean runBanAfter
+    ) {
+        clearRuntimeState(level);
+        if (BreachConfig.MATCH_AUTO_RESET_MAP.get()) {
+            ResetData.get(level).restoreAll(level);
+        }
+        Wave8ResetHelper.resetAll(level);
+
+        phase = Phase.MAP_SELECT;
+        pendingBanAfterMapSelect = runBanAfter;
+        int secs = Math.max(3, Wave8Config.MAP_SELECT_SECONDS.get());
+        phaseTotalTicks = secs * 20;
+        phaseTicksRemaining = phaseTotalTicks;
+        ALIVE_THIS_ROUND.clear();
+        ROUND_ANCHOR.clear();
+        READY_IN_CHOOSING.clear();
+        MAP_VOTES.clear();
+        MAP_CANDIDATES.clear();
+
+        List<ArenaData.ArenaConfig> shuffled = new ArrayList<>(playable);
+        java.util.Collections.shuffle(shuffled, BOT_RNG);
+        int maxCand = Math.max(2, Wave8Config.MAP_SELECT_CANDIDATES.get());
+        for (int i = 0; i < Math.min(maxCand, shuffled.size()); i++) {
+            MAP_CANDIDATES.add(shuffled.get(i).name);
+        }
+
+        ArenaData.ArenaConfig lobbyArena = data.getArenas().get(activeArenaName);
+        if (lobbyArena == null) lobbyArena = shuffled.get(0);
+
+        for (ServerPlayer sp : new ArrayList<>(level.getServer().getPlayerList().getPlayers())) {
+            String side = getPlayerTeam(sp.getUUID());
+            if (side.equals("ATK") || side.equals("DEF")) {
+                resetPlayerForRound(level, sp);
+                enforceSurvivalMode(sp);
+                sp.getInventory().clearContent();
+                giveMatchTabletIfMissing(sp);
+                syncPlayerInventory(sp);
+                if (lobbyArena.lobbySpawn != null) {
+                    teleportToSpawn(level, sp, lobbyArena.lobbySpawn);
+                }
+                sendSyncToPlayer(level, sp, true);
+            } else if (side.equals("SPEC")) {
+                DroneManager.stopPiloting(level, sp, null);
+                RappelManager.stopRappel(level, sp, false);
+                sp.setGameMode(GameType.SPECTATOR);
+                if (lobbyArena.lobbySpawn != null) {
+                    teleportToSpawn(level, sp, lobbyArena.lobbySpawn);
+                }
+                sendSyncToPlayer(level, sp, false);
+            }
+        }
+
+        String mode = normalizeMapSelectMode();
+        broadcastTitle(
+                level,
+                Component.translatable("BAN".equals(mode) ? "title.breachable.map_ban" : "title.breachable.map_vote"),
+                Component.translatable("BAN".equals(mode) ? "subtitle.breachable.map_ban" : "subtitle.breachable.map_vote", secs),
+                8, 55, 10
+        );
+        playSoundToAll(level, SoundEvents.UI_BUTTON_CLICK.value(), 0.85f, 1.15f);
+        updateBossBar(level);
+        broadcastRoster(level);
+    }
+
+    private static void finalizeMapSelectPhase(ServerLevel level) {
+        ArenaData data = ArenaData.get(level);
+        String mode = normalizeMapSelectMode();
+        String chosenMap = activeArenaName;
+
+        if (!MAP_CANDIDATES.isEmpty()) {
+            if ("BAN".equals(mode)) {
+                String atkBan = pickTopMapVote(level, "ATK");
+                String defBan = pickTopMapVote(level, "DEF");
+                List<String> banned = new ArrayList<>();
+                if (atkBan != null) banned.add(atkBan);
+                if (defBan != null && !banned.contains(defBan)) banned.add(defBan);
+
+                List<String> remaining = new ArrayList<>();
+                for (String c : MAP_CANDIDATES) {
+                    if (!banned.contains(c)) remaining.add(c);
+                }
+                if (remaining.isEmpty()) remaining.addAll(MAP_CANDIDATES);
+                chosenMap = remaining.get(BOT_RNG.nextInt(remaining.size()));
+
+                if (!banned.isEmpty()) {
+                    broadcastChat(level, Component.translatable("msg.breachable.map_banned", String.join(", ", banned)));
+                }
+            } else {
+                Map<String, Integer> counts = new HashMap<>();
+                for (String c : MAP_CANDIDATES) counts.put(c, 0);
+                for (String vote : MAP_VOTES.values()) {
+                    if (counts.containsKey(vote)) counts.merge(vote, 1, Integer::sum);
+                }
+                int best = -1;
+                List<String> tied = new ArrayList<>();
+                for (Map.Entry<String, Integer> e : counts.entrySet()) {
+                    if (e.getValue() > best) {
+                        best = e.getValue();
+                        tied.clear();
+                        tied.add(e.getKey());
+                    } else if (e.getValue() == best) {
+                        tied.add(e.getKey());
+                    }
+                }
+                chosenMap = tied.isEmpty() ? MAP_CANDIDATES.get(0) : tied.get(BOT_RNG.nextInt(tied.size()));
+            }
+        }
+
+        MAP_CANDIDATES.clear();
+        MAP_VOTES.clear();
+        READY_IN_CHOOSING.clear();
+
+        if (data.getArenas().containsKey(chosenMap)) {
+            activeArenaName = chosenMap;
+            data.selectArena(chosenMap);
+        }
+        mapSelectedForUpcomingRound = true;
+
+        broadcastChat(level, Component.translatable("msg.breachable.map_selected", activeArenaName));
+        broadcastTitle(
+                level,
+                Component.translatable("title.breachable.map_selected"),
+                Component.literal("§e" + activeArenaName),
+                6, 40, 8
+        );
+        playSoundToAll(level, SoundEvents.EXPERIENCE_ORB_PICKUP, 0.9f, 1.25f);
+
+        ArenaData.ArenaConfig arena = data.getArenas().get(activeArenaName);
+        if (arena == null) {
+            stopMatch(level, Component.translatable("msg.breachable.arena_missing"));
+            return;
+        }
+        if (pendingBanAfterMapSelect
+                && Wave8Config.BAN_PHASE_ENABLED.get()
+                && Wave8Config.BAN_PHASE_SECONDS.get() > 0
+                && data.getKits().size() >= 2) {
+            pendingBanAfterMapSelect = false;
+            beginBanPhase(level, arena);
+        } else {
+            pendingBanAfterMapSelect = false;
+            startNextRound(level);
+        }
+    }
+
+    @Nullable
+    private static String pickTopMapVote(ServerLevel level, String side) {
+        Map<String, Integer> counts = new HashMap<>();
+        for (Map.Entry<UUID, String> e : MAP_VOTES.entrySet()) {
+            if (!side.equals(getPlayerTeam(e.getKey()))) continue;
+            if (MAP_CANDIDATES.contains(e.getValue())) {
+                counts.merge(e.getValue(), 1, Integer::sum);
+            }
+        }
+        if (counts.isEmpty()) return null;
+        int best = -1;
+        List<String> tied = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : counts.entrySet()) {
+            if (e.getValue() > best) {
+                best = e.getValue();
+                tied.clear();
+                tied.add(e.getKey());
+            } else if (e.getValue() == best) {
+                tied.add(e.getKey());
+            }
+        }
+        return tied.isEmpty() ? null : tied.get(BOT_RNG.nextInt(tied.size()));
+    }
+
+        private static void beginBanPhase(ServerLevel level, ArenaData.ArenaConfig arena) {
+        clearRuntimeState(level);
+        if (BreachConfig.MATCH_AUTO_RESET_MAP.get()) {
+            ResetData.get(level).restoreAll(level);
+        }
+        Wave8ResetHelper.resetAll(level);
+
+        phase = Phase.BANNING;
+        int banSecs = Wave8Config.BAN_PHASE_SECONDS.get();
+        phaseTotalTicks = banSecs * 20;
+        phaseTicksRemaining = phaseTotalTicks;
+        ALIVE_THIS_ROUND.clear();
+        ROUND_ANCHOR.clear();
+        READY_IN_CHOOSING.clear();
+        BAN_VOTES.clear();
+
+        int atkAutoIdx = 0;
+        int defAutoIdx = 0;
+        for (ServerPlayer sp : new ArrayList<>(level.getServer().getPlayerList().getPlayers())) {
+            String side = getPlayerTeam(sp.getUUID());
+            if (side.equals("ATK") || side.equals("DEF")) {
+                resetPlayerForRound(level, sp);
+                enforceSurvivalMode(sp);
+                sp.getInventory().clearContent();
+                giveMatchTabletIfMissing(sp);
+                syncPlayerInventory(sp);
+
+                if (arena.lobbySpawn != null) {
+                    teleportToSpawn(level, sp, arena.lobbySpawn);
+                } else {
+                    List<ArenaData.SpawnPoint> spawns = side.equals("ATK") ? arena.atkSpawns : getEffectiveDefSpawnsForRound(arena);
+                    int chosenIdx = PLAYER_SPAWN_IDX.getOrDefault(sp.getUUID(), side.equals("ATK") ? atkAutoIdx++ : defAutoIdx++);
+                    ArenaData.SpawnPoint spPoint = spawns.get(Math.abs(chosenIdx) % spawns.size());
+                    ROUND_ANCHOR.put(sp.getUUID(), spPoint);
+                    teleportToSpawn(level, sp, spPoint);
+                }
+                sendSyncToPlayer(level, sp, true);
+            } else if (side.equals("SPEC")) {
+                DroneManager.stopPiloting(level, sp, null);
+                RappelManager.stopRappel(level, sp, false);
+                sp.setGameMode(GameType.SPECTATOR);
+                if (arena.lobbySpawn != null) {
+                    teleportToSpawn(level, sp, arena.lobbySpawn);
+                }
+                sendSyncToPlayer(level, sp, false);
+            }
+        }
+
+        broadcastTitle(
+                level,
+                Component.translatable("title.breachable.banning"),
+                Component.translatable("subtitle.breachable.banning", banSecs, Wave8Config.BANS_PER_TEAM.get()),
+                8, 55, 10
+        );
+        playSoundToAll(level, SoundEvents.ANVIL_PLACE, 0.75f, 0.9f);
+        updateBossBar(level);
+        broadcastRoster(level);
+    }
+
+    private static void finalizeBanPhase(ServerLevel level) {
+        int perTeam = Wave8Config.BANS_PER_TEAM.get();
+        List<String> newlyBanned = new ArrayList<>();
+        newlyBanned.addAll(tallySideBans(level, "ATK", perTeam));
+        newlyBanned.addAll(tallySideBans(level, "DEF", perTeam));
+
+        for (String kit : newlyBanned) {
+            BANNED_KITS.add(kit);
+        }
+        BAN_VOTES.clear();
+        READY_IN_CHOOSING.clear();
+
+        // Clear any pre-selected kits that were just banned
+        PLAYER_KIT.values().removeIf(BANNED_KITS::contains);
+
+        if (BANNED_KITS.isEmpty()) {
+            broadcastChat(level, Component.translatable("msg.breachable.bans_none"));
+        } else {
+            String joined = String.join(", ", BANNED_KITS);
+            broadcastChat(level, Component.translatable("msg.breachable.bans_locked", joined));
+            broadcastTitle(
+                    level,
+                    Component.translatable("title.breachable.bans_locked"),
+                    Component.literal("§c" + joined),
+                    6, 42, 8
+            );
+            playSoundToAll(level, SoundEvents.ANVIL_LAND, 0.85f, 0.85f);
+        }
+
+        startNextRound(level);
+    }
+
+    private static List<String> tallySideBans(ServerLevel level, String side, int maxBans) {
+        Map<String, Integer> counts = new HashMap<>();
+        int noBanVotes = 0;
+        for (Map.Entry<UUID, String> e : BAN_VOTES.entrySet()) {
+            if (!side.equals(getPlayerTeam(e.getKey()))) continue;
+            String vote = e.getValue();
+            if (vote == null || vote.isEmpty()) {
+                noBanVotes++;
+            } else if (!BANNED_KITS.contains(vote)) {
+                counts.merge(vote, 1, Integer::sum);
+            }
+        }
+        if (counts.isEmpty()) return List.of();
+
+        List<Map.Entry<String, Integer>> entries = new ArrayList<>(counts.entrySet());
+        java.util.Collections.shuffle(entries, BOT_RNG);
+        entries.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
+
+        List<String> result = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : entries) {
+            if (result.size() >= maxBans) break;
+            if (noBanVotes > e.getValue()) break;
+            result.add(e.getKey());
+        }
+        return result;
+    }
+
+    private static List<String> buildTeamBanVoteSummary(ServerLevel level, String viewerTeam) {
+        if (phase != Phase.BANNING || (!viewerTeam.equals("ATK") && !viewerTeam.equals("DEF"))) {
+            return List.of();
+        }
+        Map<String, Integer> counts = new HashMap<>();
+        for (Map.Entry<UUID, String> e : BAN_VOTES.entrySet()) {
+            if (!viewerTeam.equals(getPlayerTeam(e.getKey()))) continue;
+            String key = (e.getValue() == null || e.getValue().isEmpty()) ? "__NO_BAN__" : e.getValue();
+            counts.merge(key, 1, Integer::sum);
+        }
+        List<String> out = new ArrayList<>(counts.size());
+        for (Map.Entry<String, Integer> e : counts.entrySet()) {
+            out.add(e.getKey() + ":" + e.getValue());
+        }
+        return out;
+    }
+
     private static void startNextRound(ServerLevel level) {
         ArenaData data = ArenaData.get(level);
+        if (Wave8Config.MAP_SELECT_ENABLED.get()
+                && Wave8Config.MAP_SELECT_EVERY_ROUND.get()
+                && !mapSelectedForUpcomingRound
+                && roundNumber >= 1
+                && Wave8Config.MAP_SELECT_SECONDS.get() > 0) {
+            List<ArenaData.ArenaConfig> playable = findPlayableArenas(data);
+            if (playable.size() >= Math.max(2, Wave8Config.MAP_SELECT_MIN_ARENAS.get())) {
+                beginMapSelectPhase(level, data, playable, false);
+                return;
+            }
+        }
+        mapSelectedForUpcomingRound = false;
         ArenaData.ArenaConfig arena = data.getArenas().get(activeArenaName);
         if (arena == null) {
             stopMatch(level, Component.translatable("msg.breachable.arena_missing"));
@@ -758,14 +1546,45 @@ public final class MatchManager {
             FootprintManager.clearAll(level);
             SquadManager.clearAll(level);
         }
+        Wave8ResetHelper.resetAll(level);
 
         roundNumber++;
         ALIVE_THIS_ROUND.clear();
         ROUND_ANCHOR.clear();
         READY_IN_CHOOSING.clear();
+        bombsLocatedThisRound = false;
+        broadcastBombSiteMarkers(level);
+        TacticalInventoryManager.deactivateAll(level.getServer());
+        releaseAllSpectateLocks(level);
+        KingManager.clearRoundState(level);
+        EchoVisorManager.clearRoundState(level);
+        RegicideManager.clearRoundState(level);
+        ArmorPackManager.clearAll(level);
+        SiphonWhipManager.clearAll(level);
+        OverclockRelayManager.clearAll(level);
+        DeadeyeManager.clearAll(level);
+        BadCompositionManager.clearAll(level);
+        WendigoManager.clearAll(level);
+        DeadeyeHomingManager.clearAll(level);
+        BadDoctorManager.clearAll(level);
         ROUND_ACTIVE_KIT.clear();
         REVEALED_TO_ATK.clear();
         REVEALED_TO_DEF.clear();
+        DEF_SITE_VOTES.clear();
+        activeSitePairName = "";
+        // Auto-unlock all site pairs if Defenders have already won every available site pair!
+        if (usesSitePairs(arena) && arena.hasPlayableSitePairs()) {
+            boolean anyUnlocked = false;
+            for (ArenaData.SitePair p : arena.getPlayableSitePairs()) {
+                if (!LOCKED_SITE_PAIRS.contains(p.name)) {
+                    anyUnlocked = true;
+                    break;
+                }
+            }
+            if (!anyUnlocked) {
+                LOCKED_SITE_PAIRS.clear();
+            }
+        }
         clearMatchBots(level);
         MatchStatsTracker.clearHudForAll(level);
 
@@ -802,7 +1621,7 @@ public final class MatchManager {
                     if (arena.lobbySpawn != null) {
                         teleportToSpawn(level, sp, arena.lobbySpawn);
                     } else {
-                        List<ArenaData.SpawnPoint> spawns = side.equals("ATK") ? arena.atkSpawns : arena.defSpawns;
+                        List<ArenaData.SpawnPoint> spawns = side.equals("ATK") ? arena.atkSpawns : getEffectiveDefSpawnsForRound(arena);
                         int chosenIdx = PLAYER_SPAWN_IDX.getOrDefault(sp.getUUID(), side.equals("ATK") ? atkAutoIdx++ : defAutoIdx++);
                         ArenaData.SpawnPoint spPoint = spawns.get(Math.abs(chosenIdx) % spawns.size());
                         ROUND_ANCHOR.put(sp.getUUID(), spPoint);
@@ -840,12 +1659,33 @@ public final class MatchManager {
     }
 
     private static void deployPlayersAndStartPrepOrAction(ServerLevel level, ArenaData data, ArenaData.ArenaConfig arena) {
+        KingManager.clearRoundState(level);
         ALIVE_THIS_ROUND.clear();
         ROUND_ANCHOR.clear();
         READY_IN_CHOOSING.clear();
         ROUND_ACTIVE_KIT.clear();
         REVEALED_TO_ATK.clear();
         REVEALED_TO_DEF.clear();
+
+        // Resolve Defender-voted R6 Site Pair for this round (if arena defines Site Pairs)
+        activeSitePairName = "";
+        bombsLocatedThisRound = false;
+        if (arena.gameMode.equals("BOMB") && usesSitePairs(arena) && arena.hasPlayableSitePairs()) {
+            ArenaData.SitePair chosenPair = resolveVotedSitePair(level, arena);
+            if (chosenPair != null) {
+                activeSitePairName = chosenPair.name;
+                if (Wave8Config.SITE_PAIR_ANNOUNCE_TO_DEF.get()) {
+                    Component siteMsg = Component.translatable("msg.breachable.site_pair_selected", chosenPair.name);
+                    for (ServerPlayer sp : level.getServer().getPlayerList().getPlayers()) {
+                        String t = getPlayerTeam(sp.getUUID());
+                        if ("DEF".equals(t) || "SPEC".equals(t)) {
+                            sp.sendSystemMessage(siteMsg);
+                        }
+                    }
+                }
+            }
+        }
+        DEF_SITE_VOTES.clear();
 
         int prepSeconds = BreachConfig.MATCH_PREP_SECONDS.get();
         phase = prepSeconds > 0 ? Phase.PREP : Phase.ACTION;
@@ -867,7 +1707,7 @@ public final class MatchManager {
                 if (!side.equals("ATK") && !side.equals("DEF")) continue;
                 String sel = PLAYER_KIT.get(sp.getUUID());
                 ArenaData.KitDefinition kd = sel != null ? data.getKits().get(sel) : null;
-                if (kd != null && kd.allowedFor(side)) {
+                if (kd != null && kd.allowedFor(side) && !BANNED_KITS.contains(kd.name)) {
                     Set<String> teamUsed = side.equals("ATK") ? usedAtkKits : usedDefKits;
                     if (!teamUsed.add(kd.name)) {
                         // Resolve edge-case duplicate by clearing the second player's stale choice
@@ -889,9 +1729,11 @@ public final class MatchManager {
                 // Apply selected kit or first available unique team default
                 Set<String> teamUsed = side.equals("ATK") ? usedAtkKits : usedDefKits;
                 applyPlayerRoundKit(data, sp, side, uniqueKits ? teamUsed : null);
-                giveMatchTabletIfMissing(sp);
+                if (!Wave8Config.TACTICAL_INV_ENABLED.get() || !Wave8Config.TACTICAL_INV_HIDE_MATCH_TABLET.get()) {
+                    giveMatchTabletIfMissing(sp);
+                }
 
-                List<ArenaData.SpawnPoint> spawns = side.equals("ATK") ? arena.atkSpawns : arena.defSpawns;
+                List<ArenaData.SpawnPoint> spawns = side.equals("ATK") ? arena.atkSpawns : getEffectiveDefSpawnsForRound(arena);
                 int chosenIdx = PLAYER_SPAWN_IDX.getOrDefault(sp.getUUID(), side.equals("ATK") ? atkAutoIdx++ : defAutoIdx++);
                 ArenaData.SpawnPoint spPoint = spawns.get(Math.abs(chosenIdx) % spawns.size());
                 ROUND_ANCHOR.put(sp.getUUID(), spPoint);
@@ -902,6 +1744,7 @@ public final class MatchManager {
                     atkAliveList.add(sp);
                 }
             } else if (side.equals("SPEC")) {
+                TacticalInventoryManager.deactivateForPlayer(sp);
                 DroneManager.stopPiloting(level, sp, null);
                 RappelManager.stopRappel(level, sp, false);
                 sp.setGameMode(GameType.SPECTATOR);
@@ -912,27 +1755,22 @@ public final class MatchManager {
             // N/A players stay untouched in the world
         }
 
-        // Hand the defuser to an attacker in Bomb mode
-        if (arena.gameMode.equals("BOMB") && !atkAliveList.isEmpty()) {
-            ServerPlayer carrier = atkAliveList.get((roundNumber - 1) % atkAliveList.size());
-            ItemStack defuser = new ItemStack(Breachable.DEFUSER_ITEM.get());
-            if (!carrier.getInventory().add(defuser)) {
-                carrier.drop(defuser, false);
+        // Determine Defuser carrier (Bomb mode) & activate clean R6 Tactical Inventory for every combatant!
+        ServerPlayer defuserCarrier = (arena.gameMode.equals("BOMB") && !atkAliveList.isEmpty())
+                ? atkAliveList.get((roundNumber - 1) % atkAliveList.size())
+                : null;
+        for (ServerPlayer combatant : roundParticipants) {
+            String side = getPlayerTeam(combatant.getUUID());
+            boolean isCarrier = (combatant == defuserCarrier);
+            TacticalInventoryManager.prepareAndActivateForRound(combatant, side, isCarrier);
+            if (isCarrier) {
+                combatant.displayClientMessage(Component.translatable("msg.breachable.defuser_carrier"), false);
             }
-            carrier.displayClientMessage(Component.translatable("msg.breachable.defuser_carrier"), false);
         }
 
-        // Grant prep drones to attackers when enabled
-        if (BreachConfig.MATCH_GIVE_PREP_DRONES.get()) {
-            for (ServerPlayer atk : atkAliveList) {
-                boolean hasDrone = hasItem(atk, ReconDroneItem.class);
-                if (!hasDrone) {
-                    atk.getInventory().add(new ItemStack(Breachable.RECON_DRONE_ITEM.get(), 1));
-                }
-                if (!hasItem(atk, DroneControllerItem.class)) {
-                    atk.getInventory().add(new ItemStack(Breachable.DRONE_CONTROLLER_ITEM.get(), 1));
-                }
-            }
+        // Spawn configured Arena Default Cams for Defense (destroyed cams respawn fresh every round!)
+        if (Wave8Config.DEFAULT_CAMS_ENABLED.get()) {
+            spawnArenaDefaultCams(level, arena);
         }
 
         // Spawn Match Bots with Random Kits (respecting unique kits per team alongside human players)
@@ -948,6 +1786,9 @@ public final class MatchManager {
             SquadMinionEntity carrierBot = spawnedAtkBots.get((roundNumber - 1) % spawnedAtkBots.size());
             carrierBot.setCarriesDefuser(true);
         }
+
+        // Snapshot exact King Crown wearers for this freshly deployed round (zero stale entries from prior rounds!)
+        KingManager.scanRoundKings(level);
 
         MatchStatsTracker.beginRound(roundParticipants, buildCombinedTeamMap());
         for (Map.Entry<UUID, String> be : BOT_TEAM.entrySet()) {
@@ -974,10 +1815,11 @@ public final class MatchManager {
         updateBossBar(level);
         broadcastSync(level);
         broadcastRoster(level);
+        broadcastBombSiteMarkers(level);
     }
 
     private static void checkAllReadyInChoosing(ServerLevel level) {
-        if (phase != Phase.CHOOSING) return;
+        if (phase != Phase.CHOOSING && phase != Phase.BANNING && phase != Phase.MAP_SELECT) return;
         int total = 0;
         int ready = 0;
         for (ServerPlayer sp : level.getServer().getPlayerList().getPlayers()) {
@@ -1019,13 +1861,33 @@ public final class MatchManager {
         Component reason = Component.translatable(reasonKey);
 
         if (winnerSide.equals("ATK")) atkScore++;
-        else if (winnerSide.equals("DEF")) defScore++;
+        else if (winnerSide.equals("DEF")) {
+            defScore++;
+            if (!activeSitePairName.isEmpty() && Wave8Config.SITE_PAIR_LOCK_ON_WIN.get()) {
+                LOCKED_SITE_PAIRS.add(activeSitePairName);
+            }
+        }
 
         defusingPlayerUuid = null;
         defuseProgressTicks = 0;
+        clearDroppedDefusers(level);
+        TacticalInventoryManager.deactivateAll(level.getServer());
+        releaseAllSpectateLocks(level);
+        KingManager.clearRoundState(level);
+        EchoVisorManager.clearRoundState(level);
+        RegicideManager.clearRoundState(level);
+        ArmorPackManager.clearAll(level);
+        SiphonWhipManager.clearAll(level);
+        OverclockRelayManager.clearAll(level);
+        DeadeyeManager.clearAll(level);
+        BadCompositionManager.clearAll(level);
+        WendigoManager.clearAll(level);
+        DeadeyeHomingManager.clearAll(level);
+        BadDoctorManager.clearAll(level);
 
         int roundsToWin = BreachConfig.MATCH_ROUNDS_TO_WIN.get();
-        boolean matchOver = atkScore >= roundsToWin || defScore >= roundsToWin;
+        boolean isDraw = winnerSide.equals("DRAW");
+        boolean matchOver = !isDraw && (atkScore >= roundsToWin || defScore >= roundsToWin);
 
         if (matchOver) {
             phase = Phase.MATCH_END;
@@ -1034,6 +1896,13 @@ public final class MatchManager {
             Component winTitle = Component.translatable(winnerSide.equals("ATK") ? "title.breachable.match_win_atk" : "title.breachable.match_win_def");
             broadcastTitle(level, winTitle, Component.translatable("subtitle.breachable.match_score", atkScore, defScore), 10, 100, 20);
             playSoundToAll(level, SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
+        } else if (isDraw) {
+            phase = Phase.ROUND_END;
+            phaseTotalTicks = Math.max(40, BreachConfig.MATCH_ROUND_END_SECONDS.get() * 20);
+            phaseTicksRemaining = phaseTotalTicks;
+            Component drawTitle = Component.translatable("title.breachable.round_draw", roundNumber);
+            broadcastTitle(level, drawTitle, Component.translatable("subtitle.breachable.round_reason_score", reason, atkScore, defScore), 8, 60, 12);
+            playSoundToAll(level, SoundEvents.BELL_RESONATE, 0.85f, 0.85f);
         } else {
             phase = Phase.ROUND_END;
             phaseTotalTicks = Math.max(40, BreachConfig.MATCH_ROUND_END_SECONDS.get() * 20);
@@ -1065,6 +1934,9 @@ public final class MatchManager {
         int tmp = atkScore;
         atkScore = defScore;
         defScore = tmp;
+        LOCKED_SITE_PAIRS.clear();
+        DEF_SITE_VOTES.clear();
+        activeSitePairName = "";
         int tmpBots = atkBotCount;
         atkBotCount = defBotCount;
         defBotCount = tmpBots;
@@ -1093,7 +1965,7 @@ public final class MatchManager {
         long gameTime = event.getServer().getTickCount();
 
         // Keep players anchored at spawn during choosing phase when no lobby spawn is configured
-        if (phase == Phase.CHOOSING && !ROUND_ANCHOR.isEmpty()) {
+        if ((phase == Phase.CHOOSING || phase == Phase.BANNING) && !ROUND_ANCHOR.isEmpty()) {
             for (Map.Entry<UUID, ArenaData.SpawnPoint> entry : ROUND_ANCHOR.entrySet()) {
                 ServerPlayer sp = level.getServer().getPlayerList().getPlayer(entry.getKey());
                 if (sp == null || !sp.isAlive()) continue;
@@ -1132,11 +2004,22 @@ public final class MatchManager {
             }
         }
 
-        // Render plant site markers during prep/action or while carrying the defuser
+        // Enforce Teammate Spectate Lock for eliminated ATK/DEF players (anti-ghosting & Ping Wheel protection)
+        if ((phase == Phase.PREP || phase == Phase.ACTION || phase == Phase.PLANTED)
+                && Wave8Config.SPECTATE_LOCK_ENABLED.get()) {
+            enforceSpectateLocks(level, gameTime);
+        }
+
+        // Check if an Attacker's drone or direct sightline located one of the active Bomb Sites!
+        if ((phase == Phase.PREP || phase == Phase.ACTION) && gameTime % 4 == 0 && !bombsLocatedThisRound) {
+            tickBombDiscovery(level);
+        }
+
+        // Render plant site floor rings (always visible to DEF/SPEC; visible to ATK only after locating the bombs!)
         if ((phase == Phase.PREP || phase == Phase.ACTION) && gameTime % 12 == 0) {
             ArenaData.ArenaConfig arena = ArenaData.get(level).getArenas().get(activeArenaName);
             if (arena != null && arena.gameMode.equals("BOMB")) {
-                for (ArenaData.PlantSite site : arena.plantSites) {
+                for (ArenaData.PlantSite site : getActiveRoundPlantSites(arena)) {
                     spawnSiteRingParticles(level, site);
                 }
             }
@@ -1211,13 +2094,15 @@ public final class MatchManager {
         }
 
         // Countdown ticks for the final 5 seconds
-        if ((phase == Phase.CHOOSING || phase == Phase.PREP || phase == Phase.ACTION || phase == Phase.PLANTED)
+        if ((phase == Phase.MAP_SELECT || phase == Phase.BANNING || phase == Phase.CHOOSING || phase == Phase.PREP || phase == Phase.ACTION || phase == Phase.PLANTED)
                 && phaseTicksRemaining > 0 && phaseTicksRemaining <= 100 && phaseTicksRemaining % 20 == 0) {
             playSoundToAll(level, SoundEvents.NOTE_BLOCK_HAT.value(), 0.65f, 1.35f);
         }
 
         if (phaseTicksRemaining <= 0) {
             switch (phase) {
+                case MAP_SELECT -> finalizeMapSelectPhase(level);
+                case BANNING -> finalizeBanPhase(level);
                 case CHOOSING -> {
                     ArenaData data = ArenaData.get(level);
                     ArenaData.ArenaConfig arena = data.getArenas().get(activeArenaName);
@@ -1263,6 +2148,10 @@ public final class MatchManager {
         }
         if (!"ATK".equals(PLAYER_TEAM.get(player.getUUID())) || !ALIVE_THIS_ROUND.contains(player.getUUID())) {
             return Component.translatable("msg.breachable.plant_atk_only");
+        }
+        ArenaData.ArenaConfig activeArena = ArenaData.get(level).getArenas().get(activeArenaName);
+        if (activeArena == null || !"BOMB".equals(activeArena.gameMode)) {
+            return Component.translatable("msg.breachable.plant_bomb_mode_only");
         }
         if (!player.onGround()) {
             return Component.translatable("msg.breachable.plant_on_ground");
@@ -1315,6 +2204,7 @@ public final class MatchManager {
 
         plantedDefuserPos = pos;
         plantedSiteName = site != null ? site.name() : "A";
+        bombsLocatedThisRound = true;
         MatchStatsTracker.recordPlant(player, PLAYER_TEAM.getOrDefault(player.getUUID(), "ATK"));
         phase = Phase.PLANTED;
         phaseTotalTicks = Math.max(100, BreachConfig.MATCH_DEFUSE_TIMER_SECONDS.get() * 20);
@@ -1329,6 +2219,7 @@ public final class MatchManager {
         playSoundToAll(level, SoundEvents.BEACON_ACTIVATE, 1.1f, 1.3f);
         updateBossBar(level);
         broadcastSync(level);
+        broadcastBombSiteMarkers(level);
         return true;
     }
 
@@ -1439,8 +2330,26 @@ public final class MatchManager {
                 String key = botSide.equals("ATK") ? "msg.breachable.eliminated_atk" : "msg.breachable.eliminated_def";
                 killMsg = Component.translatable(key, botDisplayName);
             }
+            MatchStatsTracker.KillCause botCause = MatchStatsTracker.resolveKillCause(level, botId, event.getSource(), gameTime);
+            KillfeedPayload.broadcastKill(
+                    level,
+                    ko.killerName() != null ? ko.killerName() : "",
+                    ko.killerTeam(),
+                    botDisplayName,
+                    botSide,
+                    botCause.weaponLabel(),
+                    botCause.headshot(),
+                    botCause.wallbang()
+            );
             broadcastChat(level, killMsg);
             broadcastRoster(level);
+            RegicideManager.onCombatantEliminated(level, botId);
+            BadDoctorManager.onCombatantEliminated(level, botId);
+            String botCheckmateWinner = KingManager.onCombatantEliminated(level, bot, botId, botDisplayName, botSide);
+            if (botCheckmateWinner != null) {
+                endRound(level, botCheckmateWinner, botSide.equals("ATK") ? "reason.breachable.atk_king_checkmate" : "reason.breachable.def_king_checkmate");
+                return;
+            }
             checkEliminationWin(level);
             return;
         }
@@ -1457,6 +2366,7 @@ public final class MatchManager {
 
         // Drop the defuser on death so teammates can recover it
         dropDefuserIfCarried(level, victim);
+        TacticalInventoryManager.deactivateForPlayer(victim);
 
         victim.setHealth(victim.getMaxHealth());
         victim.removeAllEffects();
@@ -1479,10 +2389,49 @@ public final class MatchManager {
             String key = victimTeam.equals("ATK") ? "msg.breachable.eliminated_atk" : "msg.breachable.eliminated_def";
             killMsg = Component.translatable(key, victim.getGameProfile().getName());
         }
+        MatchStatsTracker.KillCause cause = MatchStatsTracker.resolveKillCause(level, victim.getUUID(), event.getSource(), gameTime);
+        KillfeedPayload.broadcastKill(
+                level,
+                ko.killerName() != null ? ko.killerName() : "",
+                ko.killerTeam(),
+                victim.getGameProfile().getName(),
+                victimTeam,
+                cause.weaponLabel(),
+                cause.headshot(),
+                cause.wallbang()
+        );
         broadcastChat(level, killMsg);
         broadcastRoster(level);
 
-        checkEliminationWin(level);
+        // Concise killer remaining-HP readout for the eliminated player
+        Entity killerEnt = MatchStatsTracker.resolveAttackerEntity(event.getSource());
+        if (killerEnt instanceof net.minecraft.world.entity.LivingEntity livingKiller && livingKiller.isAlive() && killerEnt != victim) {
+            String kName = ko.killerName() != null ? ko.killerName() : livingKiller.getDisplayName().getString();
+            String hpStr = String.format("%.1f", livingKiller.getHealth());
+            victim.sendSystemMessage(Component.translatable("msg.breachable.killer_hp_left", kName, hpStr));
+        }
+
+        RegicideManager.onCombatantEliminated(level, victim.getUUID());
+        ArmorPackManager.onPlayerEliminated(level, victim.getUUID());
+        SiphonWhipManager.onCombatantEliminated(level, victim.getUUID());
+        DeadeyeManager.onCombatantEliminated(victim.getUUID());
+        BadCompositionManager.onCombatantEliminated(victim.getUUID());
+        WendigoManager.onCombatantEliminated(victim.getUUID());
+        DeadeyeHomingManager.onCombatantEliminated(victim.getUUID());
+        BadDoctorManager.onCombatantEliminated(level, victim.getUUID());
+        String kingCheckmateWinner = KingManager.onCombatantEliminated(level, victim, victim.getUUID(), victim.getGameProfile().getName(), victimTeam);
+        if (kingCheckmateWinner != null) {
+            endRound(level, kingCheckmateWinner, victimTeam.equals("ATK") ? "reason.breachable.atk_king_checkmate" : "reason.breachable.def_king_checkmate");
+        } else {
+            checkEliminationWin(level);
+        }
+
+        // If the round is still active, lock the dead player onto a living teammate's camera immediately
+        if ((phase == Phase.PREP || phase == Phase.ACTION || phase == Phase.PLANTED)
+                && Wave8Config.SPECTATE_LOCK_ENABLED.get()
+                && (victimTeam.equals("ATK") || victimTeam.equals("DEF"))) {
+            lockDeadPlayerToTeammate(level, victim, 0, true);
+        }
     }
 
     public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
@@ -1507,8 +2456,10 @@ public final class MatchManager {
             if (bossBar != null) bossBar.addPlayer(player);
             if (matchLevel != null) {
                 sendRosterToPlayer(matchLevel, player);
+                sendBombSiteMarkersToPlayer(matchLevel, player);
             }
         }
+        TacticalInventoryManager.syncOnLogin(player);
     }
 
     /** Clears static match references on world exit so switching singleplayer worlds never reads stale ArenaData. */
@@ -1534,8 +2485,297 @@ public final class MatchManager {
         ROUND_ACTIVE_KIT.clear();
         REVEALED_TO_ATK.clear();
         REVEALED_TO_DEF.clear();
+        BANNED_KITS.clear();
+        BAN_VOTES.clear();
+        SPECTATE_TARGET.clear();
+        TacticalInventoryManager.clearAll();
+        DEF_SITE_VOTES.clear();
+        LOCKED_SITE_PAIRS.clear();
+        activeSitePairName = "";
+        bombsLocatedThisRound = false;
         BOT_TEAM.clear();
         BOT_NAME.clear();
+        KingManager.clearAll();
+        RegicideManager.clearAll();
+        ArmorPackManager.clearRuntimeOnly();
+        SiphonWhipManager.clearAll(null);
+        OverclockRelayManager.clearAll(null);
+        DeadeyeManager.clearAll(null);
+        BadCompositionManager.clearAll(null);
+        WendigoManager.clearAll(null);
+        DeadeyeHomingManager.clearAll(null);
+        BadDoctorManager.clearAll(null);
+    }
+
+    private static void releaseSpectateLock(ServerPlayer player) {
+        SPECTATE_TARGET.remove(player.getUUID());
+        if (player.getCamera() != player) {
+            player.setCamera(player);
+        }
+    }
+
+    private static void releaseAllSpectateLocks(@Nullable ServerLevel level) {
+        SPECTATE_TARGET.clear();
+        if (level == null) return;
+        for (ServerPlayer sp : level.getServer().getPlayerList().getPlayers()) {
+            if (sp.getCamera() != sp) {
+                sp.setCamera(sp);
+            }
+        }
+    }
+
+    private static List<Entity> findLivingAllies(ServerLevel level, String side, UUID excludeUuid) {
+        List<Entity> allies = new ArrayList<>();
+        for (ServerPlayer sp : level.getServer().getPlayerList().getPlayers()) {
+            UUID id = sp.getUUID();
+            if (id.equals(excludeUuid)) continue;
+            if (!ALIVE_THIS_ROUND.contains(id) || !sp.isAlive() || sp.isSpectator()) continue;
+            if (!side.equals(getPlayerTeam(id))) continue;
+            if (sp.serverLevel() != level) continue;
+            allies.add(sp);
+        }
+        for (Entity e : level.getAllEntities()) {
+            if (!(e instanceof SquadMinionEntity bot) || !bot.isAlive() || !bot.isMatchBot()) continue;
+            UUID bid = bot.getUUID();
+            if (bid.equals(excludeUuid) || !ALIVE_THIS_ROUND.contains(bid)) continue;
+            if (!side.equals(BOT_TEAM.getOrDefault(bid, bot.getMatchSide()))) continue;
+            allies.add(bot);
+        }
+        allies.sort(java.util.Comparator.comparing(e -> e.getUUID().toString()));
+        return allies;
+    }
+
+    private static void lockDeadPlayerToTeammate(ServerLevel level, ServerPlayer deadPlayer, int stepDelta, boolean notify) {
+        String side = getPlayerTeam(deadPlayer.getUUID());
+        if (!side.equals("ATK") && !side.equals("DEF")) return;
+
+        List<Entity> allies = findLivingAllies(level, side, deadPlayer.getUUID());
+        if (allies.isEmpty()) {
+            SPECTATE_TARGET.remove(deadPlayer.getUUID());
+            return;
+        }
+
+        UUID curId = SPECTATE_TARGET.get(deadPlayer.getUUID());
+        int idx = 0;
+        if (curId != null) {
+            for (int i = 0; i < allies.size(); i++) {
+                if (allies.get(i).getUUID().equals(curId)) {
+                    idx = i;
+                    break;
+                }
+            }
+        }
+        if (stepDelta != 0) {
+            idx = Math.floorMod(idx + stepDelta, allies.size());
+        }
+
+        Entity chosen = allies.get(idx);
+        SPECTATE_TARGET.put(deadPlayer.getUUID(), chosen.getUUID());
+        if (deadPlayer.getCamera() != chosen) {
+            deadPlayer.setCamera(chosen);
+        }
+
+        if (notify) {
+            String targetName = getCombatantName(level, chosen.getUUID());
+            String kitName = ROUND_ACTIVE_KIT.getOrDefault(chosen.getUUID(), "");
+            String label = kitName.isEmpty() ? targetName : (targetName + " (" + kitName + ")");
+            deadPlayer.displayClientMessage(
+                    Component.translatable("hud.breachable.spectating", label, (idx + 1), allies.size()),
+                    true
+            );
+            if (stepDelta != 0) {
+                deadPlayer.playNotifySound(SoundEvents.UI_BUTTON_CLICK.value(), SoundSource.PLAYERS, 0.5f, 1.35f);
+            }
+        }
+    }
+
+    private static void enforceSpectateLocks(ServerLevel level, long gameTime) {
+        for (ServerPlayer sp : level.getServer().getPlayerList().getPlayers()) {
+            UUID id = sp.getUUID();
+            String side = getPlayerTeam(id);
+            if (!side.equals("ATK") && !side.equals("DEF")) continue;
+            if (ALIVE_THIS_ROUND.contains(id)) continue;
+            if (!sp.isSpectator()) continue;
+
+            List<Entity> allies = findLivingAllies(level, side, id);
+            if (allies.isEmpty()) continue;
+
+            UUID wantedId = SPECTATE_TARGET.get(id);
+            Entity target = null;
+            int targetIdx = 0;
+            if (wantedId != null) {
+                for (int i = 0; i < allies.size(); i++) {
+                    if (allies.get(i).getUUID().equals(wantedId)) {
+                        target = allies.get(i);
+                        targetIdx = i;
+                        break;
+                    }
+                }
+            }
+            boolean switched = false;
+            if (target == null) {
+                target = allies.get(0);
+                targetIdx = 0;
+                SPECTATE_TARGET.put(id, target.getUUID());
+                switched = true;
+            }
+
+            if (sp.getCamera() != target) {
+                sp.setCamera(target);
+            }
+
+            if (!Wave8Config.SPECTATOR_HUD_ENABLED.get() && (switched || gameTime % 20 == 0)) {
+                String targetName = getCombatantName(level, target.getUUID());
+                String kitName = ROUND_ACTIVE_KIT.getOrDefault(target.getUUID(), "");
+                String label = kitName.isEmpty() ? targetName : (targetName + " (" + kitName + ")");
+                sp.displayClientMessage(
+                        Component.translatable("hud.breachable.spectating", label, (targetIdx + 1), allies.size()),
+                        true
+                );
+            }
+        }
+    }
+
+    /**
+     * Resolves a completed Regicide Gambit Sacrifice (Wave 28a) with deterministic King & 1v1 rules:
+     * - Target is King -> DEF Checkmate immediately (overrides 1v1 & active plant!).
+     * - 1v1 & bomb NOT planted -> DRAW (round ends, scoreboard unchanged).
+     * - 1v1 & bomb planted -> ATK wins.
+     */
+    public static void handleRegicideSacrifice(ServerLevel level, ServerPlayer regicide, net.minecraft.world.entity.LivingEntity target) {
+        if (phase != Phase.PREP && phase != Phase.ACTION && phase != Phase.PLANTED) return;
+
+        UUID regId = regicide.getUUID();
+        UUID targetId = target.getUUID();
+        String regTeam = getCombatantTeam(regId);
+        String targetTeam = getCombatantTeam(targetId);
+        String regName = regicide.getGameProfile().getName();
+        String targetName = (target instanceof ServerPlayer tp)
+                ? tp.getGameProfile().getName()
+                : BOT_NAME.getOrDefault(targetId, target.getDisplayName().getString());
+
+        boolean targetWasKing = KingManager.isActiveRoundKing(targetId, target);
+        boolean regWasKing = KingManager.isActiveRoundKing(regId, regicide);
+        long gameTime = level.getServer().getTickCount();
+        Map<UUID, String> combinedTeams = buildCombinedTeamMap();
+
+        // 1. Eliminate the locked target cleanly (player or match bot)
+        if (target instanceof ServerPlayer tp) {
+            if (ALIVE_THIS_ROUND.remove(targetId)) {
+                DroneManager.stopPiloting(level, tp, null);
+                RappelManager.stopRappel(level, tp, false);
+                dropDefuserIfCarried(level, tp);
+                TacticalInventoryManager.deactivateForPlayer(tp);
+                tp.setHealth(tp.getMaxHealth());
+                tp.removeAllEffects();
+                MedSystemCompat.healPlayerFull(tp);
+                tp.setGameMode(GameType.SPECTATOR);
+                level.sendParticles(ParticleTypes.SMOKE, tp.getX(), tp.getY() + 1.0, tp.getZ(), 18, 0.3, 0.5, 0.3, 0.05);
+
+                MatchStatsTracker.tagHitContext(targetId, "Regicide Gambit", false, false, gameTime);
+                MatchStatsTracker.recordElimination(level, tp, level.damageSources().indirectMagic(regicide, regicide), combinedTeams, gameTime);
+                KillfeedPayload.broadcastKill(level, regName, regTeam, targetName, targetTeam, "Regicide Gambit", false, false);
+                broadcastChat(level, Component.translatable("msg.breachable.regicide.sacrifice_executed", regName, targetName));
+            }
+        } else if (target instanceof SquadMinionEntity bot) {
+            ALIVE_THIS_ROUND.remove(targetId);
+            if (bot.carriesDefuser()) {
+                bot.setCarriesDefuser(false);
+                bot.spawnAtLocation(new ItemStack(Breachable.DEFUSER_ITEM.get()));
+                broadcastChat(level, Component.translatable("msg.breachable.defuser_dropped"));
+            }
+            level.sendParticles(ParticleTypes.SMOKE, bot.getX(), bot.getY() + 1.0, bot.getZ(), 18, 0.3, 0.5, 0.3, 0.05);
+            MatchStatsTracker.tagHitContext(targetId, "Regicide Gambit", false, false, gameTime);
+            MatchStatsTracker.recordEntityElimination(level, targetId, targetName, targetTeam, level.damageSources().indirectMagic(regicide, regicide), combinedTeams, gameTime);
+            KillfeedPayload.broadcastKill(level, regName, regTeam, targetName, targetTeam, "Regicide Gambit", false, false);
+            broadcastChat(level, Component.translatable("msg.breachable.regicide.sacrifice_executed", regName, targetName));
+            bot.discard();
+        }
+
+        // 2. Eliminate Regicide cleanly (the Rook sacrifice)
+        if (ALIVE_THIS_ROUND.remove(regId)) {
+            DroneManager.stopPiloting(level, regicide, null);
+            RappelManager.stopRappel(level, regicide, false);
+            dropDefuserIfCarried(level, regicide);
+            TacticalInventoryManager.deactivateForPlayer(regicide);
+            regicide.setHealth(regicide.getMaxHealth());
+            regicide.removeAllEffects();
+            MedSystemCompat.healPlayerFull(regicide);
+            regicide.setGameMode(GameType.SPECTATOR);
+            level.sendParticles(ParticleTypes.SMOKE, regicide.getX(), regicide.getY() + 1.0, regicide.getZ(), 18, 0.3, 0.5, 0.3, 0.05);
+
+            MatchStatsTracker.tagHitContext(regId, "Gambit Sacrifice", false, false, gameTime);
+            MatchStatsTracker.recordElimination(level, regicide, level.damageSources().magic(), combinedTeams, gameTime);
+            KillfeedPayload.broadcastKill(level, "", "", regName, regTeam, "Gambit Sacrifice", false, false);
+        }
+
+        RegicideManager.onCombatantEliminated(level, targetId);
+        RegicideManager.onCombatantEliminated(level, regId);
+        broadcastRoster(level);
+
+        // 3. Deterministic Win / Checkmate / 1v1 Draw Rules
+        if (targetWasKing && Wave8Config.KING_KIT_ENABLED.get() && Wave8Config.KING_CHECKMATE_ON_DEATH.get()) {
+            // Checkmate ALWAYS takes priority over 1v1 draw and over a planted bomb!
+            String checkmateWinner = KingManager.onCombatantEliminated(level, target, targetId, targetName, targetTeam);
+            if (checkmateWinner == null) {
+                checkmateWinner = "ATK".equals(targetTeam) ? "DEF" : "ATK";
+            }
+            String reasonKey = "ATK".equals(targetTeam)
+                    ? "reason.breachable.regicide_checkmate"
+                    : "reason.breachable.def_king_checkmate";
+            endRound(level, checkmateWinner, reasonKey);
+            return;
+        }
+
+        if (regWasKing && Wave8Config.KING_KIT_ENABLED.get() && Wave8Config.KING_CHECKMATE_ON_DEATH.get()) {
+            String checkmateWinner = KingManager.onCombatantEliminated(level, regicide, regId, regName, regTeam);
+            if (checkmateWinner == null) {
+                checkmateWinner = "ATK".equals(regTeam) ? "DEF" : "ATK";
+            }
+            endRound(level, checkmateWinner, "ATK".equals(regTeam)
+                    ? "reason.breachable.atk_king_checkmate"
+                    : "reason.breachable.def_king_checkmate");
+            return;
+        }
+
+        int totalAtk = countTeam(level, "ATK");
+        int totalDef = countTeam(level, "DEF");
+        if (totalAtk > 0 && totalDef > 0) {
+            int atkAlive = 0;
+            int defAlive = 0;
+            for (UUID id : ALIVE_THIS_ROUND) {
+                String t = getCombatantTeam(id);
+                if ("ATK".equals(t)) atkAlive++;
+                else if ("DEF".equals(t)) defAlive++;
+            }
+
+            if (atkAlive == 0 && defAlive == 0) {
+                // Exact 1v1 mutual sacrifice!
+                if (phase == Phase.PLANTED) {
+                    endRound(level, "ATK", "reason.breachable.regicide_1v1_planted");
+                } else {
+                    endRound(level, "DRAW", "reason.breachable.regicide_1v1_draw");
+                }
+                return;
+            } else if (defAlive == 0) {
+                endRound(level, "ATK", "reason.breachable.def_eliminated");
+                return;
+            } else if (atkAlive == 0 && phase != Phase.PLANTED) {
+                endRound(level, "DEF", "reason.breachable.atk_eliminated");
+                return;
+            }
+        }
+
+        // Round continues — lock eliminated player(s) onto living teammates if spectate lock is enabled
+        if ((phase == Phase.PREP || phase == Phase.ACTION || phase == Phase.PLANTED)
+                && Wave8Config.SPECTATE_LOCK_ENABLED.get()) {
+            if ("ATK".equals(regTeam) || "DEF".equals(regTeam)) {
+                lockDeadPlayerToTeammate(level, regicide, 0, true);
+            }
+            if (target instanceof ServerPlayer tp && ("ATK".equals(targetTeam) || "DEF".equals(targetTeam))) {
+                lockDeadPlayerToTeammate(level, tp, 0, true);
+            }
+        }
     }
 
     private static void checkEliminationWin(ServerLevel level) {
@@ -1604,11 +2844,14 @@ public final class MatchManager {
         String defaultName = arena.plantSites.isEmpty() ? "A" : (arena.plantSites.size() == 1 ? "B" : ("Site-" + (arena.plantSites.size() + 1)));
         String siteName = (rawName == null || rawName.trim().isEmpty()) ? defaultName : ArenaData.sanitizeId(rawName);
         double radius = customRadius != null
-                ? Mth.clamp(customRadius, 2.0, 20.0)
+                ? Mth.clamp(customRadius, 0.5, 512.0)
                 : BreachConfig.MATCH_DEFAULT_SITE_RADIUS.get();
         arena.plantSites.removeIf(s -> s.name().equalsIgnoreCase(siteName));
         ArenaData.PlantSite created = new ArenaData.PlantSite(siteName, player.blockPosition(), radius);
         arena.plantSites.add(created);
+        if (arena.sitePairs.isEmpty()) {
+            arena.siteSystemMode = "LEGACY";
+        }
         data.markDirty();
         broadcastSync(level);
         sendArenaMapToPlayer(level, player, "AUTO", null, getPlayerTeam(player.getUUID()));
@@ -1670,13 +2913,13 @@ public final class MatchManager {
     ) {
         String selected = PLAYER_KIT.get(player.getUUID());
         ArenaData.KitDefinition kit = selected != null ? data.getKits().get(selected) : null;
-        if (kit != null && !kit.allowedFor(side)) {
+        if (kit != null && (!kit.allowedFor(side) || BANNED_KITS.contains(kit.name))) {
             kit = null;
         }
         if (kit == null) {
             // First try an unclaimed kit matching this team so unique-character rules stay intact
             for (ArenaData.KitDefinition candidate : data.getKits().values()) {
-                if (!candidate.allowedFor(side)) continue;
+                if (!candidate.allowedFor(side) || BANNED_KITS.contains(candidate.name)) continue;
                 if (usedTeamKits != null && usedTeamKits.contains(candidate.name)) continue;
                 kit = candidate;
                 if (usedTeamKits != null) usedTeamKits.add(candidate.name);
@@ -1686,14 +2929,14 @@ public final class MatchManager {
         if (kit == null) {
             // Last-resort fallback when there are more players than defined kits
             for (ArenaData.KitDefinition candidate : data.getKits().values()) {
-                if (candidate.allowedFor(side)) {
+                if (candidate.allowedFor(side) && !BANNED_KITS.contains(candidate.name)) {
                     kit = candidate;
                     break;
                 }
             }
         }
         if (kit != null) {
-            kit.applyToPlayer(player);
+            WeaponModManager.applyCustomizedKit(player, kit);
             ROUND_ACTIVE_KIT.put(player.getUUID(), kit.name);
         } else {
             ROUND_ACTIVE_KIT.remove(player.getUUID());
@@ -1709,8 +2952,10 @@ public final class MatchManager {
      * Triggered by Recon Drones, Sticky Cams, Skopos Twin-Shell cameras, and the Tactical Target Scanner.
      */
     public static void onEnemyScanned(ServerLevel level, ServerPlayer scanner, UUID targetUuid) {
-        if (phase != Phase.PREP && phase != Phase.ACTION && phase != Phase.PLANTED) return;
         if (scanner.getUUID().equals(targetUuid)) return;
+        // Record 5-second Siphon Breacher wall-latch window on every team intel mark (Drone, Lion, Jackal, Scanner — both Match & Freeplay!)
+        SiphonWhipManager.recordIntelMark(level, scanner.getUUID(), getPlayerTeam(scanner.getUUID()), targetUuid);
+        if (phase != Phase.PREP && phase != Phase.ACTION && phase != Phase.PLANTED) return;
 
         String scannerTeam = getPlayerTeam(scanner.getUUID());
         String targetTeam = getCombatantTeam(targetUuid);
@@ -1755,7 +3000,7 @@ public final class MatchManager {
 
         String viewerTeam = getPlayerTeam(viewer.getUUID());
         boolean revealAll = (phase == Phase.ROUND_END || phase == Phase.MATCH_END || viewerTeam.equals("SPEC"));
-        boolean choosing = (phase == Phase.CHOOSING);
+        boolean choosing = (phase == Phase.CHOOSING || phase == Phase.BANNING || phase == Phase.MAP_SELECT);
 
         List<MatchRosterPayload.Slot> atkSlots = new ArrayList<>();
         List<MatchRosterPayload.Slot> defSlots = new ArrayList<>();
@@ -2036,6 +3281,8 @@ public final class MatchManager {
         int secs = Math.max(0, phaseTicksRemaining / 20);
         String timeStr = String.format("%02d:%02d", secs / 60, secs % 60);
         Component label = switch (phase) {
+            case MAP_SELECT -> Component.translatable("bossbar.breachable.map_select", timeStr, atkScore, defScore);
+            case BANNING -> Component.translatable("bossbar.breachable.banning", timeStr, atkScore, defScore);
             case CHOOSING -> Component.translatable("bossbar.breachable.choosing", timeStr, atkScore, defScore, roundNumber);
             case PREP -> Component.translatable("bossbar.breachable.prep", timeStr, atkScore, defScore, roundNumber);
             case ACTION -> Component.translatable("bossbar.breachable.action", timeStr, atkScore, defScore, roundNumber);
@@ -2046,6 +3293,8 @@ public final class MatchManager {
         };
 
         BossEvent.BossBarColor col = switch (phase) {
+            case MAP_SELECT -> BossEvent.BossBarColor.YELLOW;
+            case BANNING -> BossEvent.BossBarColor.PURPLE;
             case CHOOSING -> BossEvent.BossBarColor.WHITE;
             case PREP -> BossEvent.BossBarColor.YELLOW;
             case PLANTED -> BossEvent.BossBarColor.RED;
@@ -2065,6 +3314,7 @@ public final class MatchManager {
     private static void resetPlayerForRound(ServerLevel level, ServerPlayer player) {
         DroneManager.stopPiloting(level, player, null);
         RappelManager.stopRappel(level, player, false);
+        releaseSpectateLock(player);
         player.stopRiding();
         player.stopUsingItem();
         if (player.containerMenu != player.inventoryMenu) {
@@ -2080,6 +3330,7 @@ public final class MatchManager {
         player.getFoodData().setFoodLevel(20);
         player.getFoodData().setSaturation(5.0f);
         MedSystemCompat.healPlayerFull(player);
+        SanityManager.resetPlayer(player);
     }
 
     /**
@@ -2129,6 +3380,7 @@ public final class MatchManager {
     }
 
     private static void dropDefuserIfCarried(ServerLevel level, ServerPlayer player) {
+        boolean announced = false;
         for (int i = 0; i < player.getInventory().items.size(); i++) {
             ItemStack st = player.getInventory().items.get(i);
             if (!st.isEmpty() && st.getItem() instanceof DefuserItem) {
@@ -2136,31 +3388,526 @@ public final class MatchManager {
                 ItemEntity dropped = new ItemEntity(level, player.getX(), player.getY() + 0.3, player.getZ(), st.copy());
                 dropped.setGlowingTag(true);
                 level.addFreshEntity(dropped);
-                broadcastChat(level, Component.translatable("msg.breachable.defuser_dropped"));
+                if (!announced) {
+                    broadcastChat(level, Component.translatable("msg.breachable.defuser_dropped"));
+                    announced = true;
+                }
             }
         }
+        for (int i = 0; i < player.getInventory().offhand.size(); i++) {
+            ItemStack st = player.getInventory().offhand.get(i);
+            if (!st.isEmpty() && st.getItem() instanceof DefuserItem) {
+                player.getInventory().offhand.set(i, ItemStack.EMPTY);
+                ItemEntity dropped = new ItemEntity(level, player.getX(), player.getY() + 0.3, player.getZ(), st.copy());
+                dropped.setGlowingTag(true);
+                level.addFreshEntity(dropped);
+                if (!announced) {
+                    broadcastChat(level, Component.translatable("msg.breachable.defuser_dropped"));
+                    announced = true;
+                }
+            }
+        }
+    }
+
+    private static List<String> buildDefSiteVoteSummary(ServerLevel level, @Nullable ArenaData.ArenaConfig arena) {
+        if (arena == null || arena.sitePairs.isEmpty()) return List.of();
+        Map<String, Integer> counts = new HashMap<>();
+        for (Map.Entry<UUID, String> e : DEF_SITE_VOTES.entrySet()) {
+            if (!"DEF".equals(PLAYER_TEAM.get(e.getKey()))) continue;
+            if (level.getServer().getPlayerList().getPlayer(e.getKey()) == null) continue;
+            counts.merge(e.getValue(), 1, Integer::sum);
+        }
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : counts.entrySet()) {
+            out.add(e.getKey() + ":" + e.getValue());
+        }
+        return out;
+    }
+
+    @Nullable
+    private static ArenaData.SitePair resolveVotedSitePair(ServerLevel level, ArenaData.ArenaConfig arena) {
+        List<ArenaData.SitePair> playable = arena.getPlayableSitePairs();
+        if (playable.isEmpty()) return null;
+
+        List<ArenaData.SitePair> unlocked = new ArrayList<>();
+        for (ArenaData.SitePair p : playable) {
+            if (!LOCKED_SITE_PAIRS.contains(p.name)) unlocked.add(p);
+        }
+        if (unlocked.isEmpty()) {
+            LOCKED_SITE_PAIRS.clear();
+            unlocked.addAll(playable);
+        }
+
+        Map<String, Integer> votes = new HashMap<>();
+        for (Map.Entry<UUID, String> e : DEF_SITE_VOTES.entrySet()) {
+            if (!"DEF".equals(PLAYER_TEAM.get(e.getKey()))) continue;
+            if (level.getServer().getPlayerList().getPlayer(e.getKey()) == null) continue;
+            String pname = e.getValue();
+            if (!LOCKED_SITE_PAIRS.contains(pname)) {
+                votes.merge(pname, 1, Integer::sum);
+            }
+        }
+
+        int bestCount = -1;
+        List<ArenaData.SitePair> tied = new ArrayList<>();
+        for (ArenaData.SitePair p : unlocked) {
+            int c = votes.getOrDefault(p.name, 0);
+            if (c > bestCount) {
+                bestCount = c;
+                tied.clear();
+                tied.add(p);
+            } else if (c == bestCount) {
+                tied.add(p);
+            }
+        }
+        if (tied.isEmpty()) return unlocked.get(0);
+        return tied.get(BOT_RNG.nextInt(tied.size()));
+    }
+
+    @Nullable
+    public static String setArenaSiteSystemMode(ServerLevel level, String rawMode) {
+        ArenaData data = ArenaData.get(level);
+        ArenaData.ArenaConfig arena = data.getSelectedArena();
+        if (arena == null) return null;
+        String normalized = ArenaData.ArenaConfig.normalizeSiteSystemMode(rawMode);
+        arena.siteSystemMode = normalized;
+        data.markDirty();
+        if (phase == Phase.LOBBY) {
+            DEF_SITE_VOTES.clear();
+            LOCKED_SITE_PAIRS.clear();
+            activeSitePairName = "";
+        }
+        broadcastSync(level);
+        return normalized;
+    }
+
+    @Nullable
+    public static ArenaData.SitePair createOrGetSitePair(ServerLevel level, String rawName) {
+        ArenaData data = ArenaData.get(level);
+        ArenaData.ArenaConfig arena = data.getSelectedArena();
+        if (arena == null) return null;
+        String clean = ArenaData.sanitizeId(rawName == null || rawName.isBlank()
+                ? ("SitePair_" + (arena.sitePairs.size() + 1)) : rawName);
+        ArenaData.SitePair existing = arena.findSitePair(clean);
+        if (existing != null) return existing;
+        ArenaData.SitePair created = new ArenaData.SitePair(clean);
+        arena.sitePairs.add(created);
+        if (arena.plantSites.isEmpty()) {
+            arena.siteSystemMode = "PAIRS";
+        }
+        data.markDirty();
+        return created;
+    }
+
+    @Nullable
+    public static ArenaData.SitePair setSitePairBomb(
+            ServerLevel level, ServerPlayer player, String pairName, boolean isA, @Nullable Double customRadius
+    ) {
+        ArenaData data = ArenaData.get(level);
+        ArenaData.ArenaConfig arena = data.getSelectedArena();
+        if (arena == null) return null;
+        ArenaData.SitePair pair = createOrGetSitePair(level, pairName);
+        if (pair == null) return null;
+        double r = customRadius != null ? Math.max(1.5, customRadius) : BreachConfig.MATCH_DEFAULT_SITE_RADIUS.get();
+        ArenaData.PlantSite ps = new ArenaData.PlantSite(pair.name + (isA ? " [A]" : " [B]"), player.blockPosition(), r);
+        if (isA) pair.siteA = ps;
+        else pair.siteB = ps;
+        data.markDirty();
+        return pair;
+    }
+
+    @Nullable
+    public static ArenaData.SitePair addSitePairDefSpawn(ServerLevel level, ServerPlayer player, String pairName) {
+        ArenaData data = ArenaData.get(level);
+        ArenaData.ArenaConfig arena = data.getSelectedArena();
+        if (arena == null) return null;
+        ArenaData.SitePair pair = createOrGetSitePair(level, pairName);
+        if (pair == null) return null;
+        String lbl = pair.name + "_DEF" + (pair.defSpawns.size() + 1);
+        pair.defSpawns.add(captureSpawn(lbl, player));
+        data.markDirty();
+        return pair;
+    }
+
+    public static int clearSitePairDefSpawns(ServerLevel level, String pairName) {
+        ArenaData data = ArenaData.get(level);
+        ArenaData.ArenaConfig arena = data.getSelectedArena();
+        if (arena == null) return 0;
+        ArenaData.SitePair pair = arena.findSitePair(pairName);
+        if (pair == null) return 0;
+        int n = pair.defSpawns.size();
+        pair.defSpawns.clear();
+        data.markDirty();
+        return n;
+    }
+
+    /**
+     * Adds an Arena Default Cam by raycasting up to 16 blocks along the admin's crosshair
+     * onto any wall/ceiling block (falling back to the player's eye position if aiming at open air).
+     */
+    @Nullable
+    public static ArenaData.DefaultCam addDefaultCamFromLook(ServerLevel level, ServerPlayer player, @Nullable String rawName) {
+        ArenaData data = ArenaData.get(level);
+        ArenaData.ArenaConfig arena = data.getSelectedArena();
+        if (arena == null) return null;
+
+        String camName = (rawName == null || rawName.isBlank())
+                ? ("CAM-" + (arena.defaultCams.size() + 1))
+                : ArenaData.sanitizeId(rawName);
+
+        Vec3 eye = player.getEyePosition();
+        Vec3 look = player.getLookAngle().normalize();
+        BlockHitResult clip = level.clip(new ClipContext(
+                eye, eye.add(look.scale(16.0)),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player
+        ));
+
+        BlockPos attachBlock;
+        Direction face;
+        double cx, cy, cz;
+        float yaw, pitch;
+
+        if (clip.getType() == HitResult.Type.BLOCK) {
+            attachBlock = clip.getBlockPos();
+            face = clip.getDirection();
+            Vec3 hitLoc = clip.getLocation();
+            Vec3 offset = Vec3.atLowerCornerOf(face.getNormal()).scale(0.16);
+            cx = hitLoc.x + offset.x;
+            cy = hitLoc.y + offset.y - 0.12;
+            cz = hitLoc.z + offset.z;
+            yaw = face.getAxis().isHorizontal() ? face.toYRot() : ((player.getYRot() + 180.0f) % 360.0f);
+            pitch = face == Direction.DOWN ? 32.0f : (face == Direction.UP ? -20.0f : 12.0f);
+        } else {
+            attachBlock = player.blockPosition().above();
+            face = Direction.DOWN;
+            cx = eye.x;
+            cy = eye.y;
+            cz = eye.z;
+            yaw = player.getYRot();
+            pitch = 18.0f;
+        }
+
+        arena.defaultCams.removeIf(c -> c.name().equalsIgnoreCase(camName));
+        removePreviewDefaultCamByName(level, camName);
+        ArenaData.DefaultCam created = new ArenaData.DefaultCam(camName, attachBlock, face, cx, cy, cz, yaw, pitch);
+        arena.defaultCams.add(created);
+        data.markDirty();
+
+        if (Wave8Config.DEFAULT_CAM_PREVIEW_ON_ADD.get()) {
+            spawnSingleDefaultCam(level, created);
+        }
+        return created;
+    }
+
+    @Nullable
+    public static String deleteDefaultCamByNameOrNumber(ServerLevel level, String target) {
+        ArenaData data = ArenaData.get(level);
+        ArenaData.ArenaConfig arena = data.getSelectedArena();
+        if (arena == null || arena.defaultCams.isEmpty()) return null;
+
+        String trimmed = target == null ? "" : target.trim();
+        for (int i = 0; i < arena.defaultCams.size(); i++) {
+            if (arena.defaultCams.get(i).name().equalsIgnoreCase(trimmed)) {
+                String removed = arena.defaultCams.remove(i).name();
+                data.markDirty();
+                removePreviewDefaultCamByName(level, removed);
+                return removed;
+            }
+        }
+        try {
+            int idx = Integer.parseInt(trimmed);
+            int resolved = (idx >= 0 && idx < arena.defaultCams.size()) ? idx : (idx - 1);
+            if (resolved >= 0 && resolved < arena.defaultCams.size()) {
+                String removed = arena.defaultCams.remove(resolved).name();
+                data.markDirty();
+                removePreviewDefaultCamByName(level, removed);
+                return removed;
+            }
+        } catch (NumberFormatException ignored) {}
+        return null;
+    }
+
+    public static int clearDefaultCams(ServerLevel level) {
+        ArenaData data = ArenaData.get(level);
+        ArenaData.ArenaConfig arena = data.getSelectedArena();
+        if (arena == null || arena.defaultCams.isEmpty()) return 0;
+        int n = arena.defaultCams.size();
+        arena.defaultCams.clear();
+        data.markDirty();
+        removeAllDefaultCamEntities(level);
+        return n;
+    }
+
+    public static void spawnArenaDefaultCams(ServerLevel level, ArenaData.ArenaConfig arena) {
+        removeAllDefaultCamEntities(level);
+        if (arena == null || arena.defaultCams.isEmpty()) return;
+        for (ArenaData.DefaultCam cam : arena.defaultCams) {
+            spawnSingleDefaultCam(level, cam);
+        }
+    }
+
+    private static void removeAllDefaultCamEntities(ServerLevel level) {
+        for (Entity e : getAllEntitiesCopy(level)) {
+            if (e instanceof StickyCamEntity sc && sc.isDefaultCam()) {
+                DroneManager.onDroneRemoved(level, sc, false);
+                sc.discard();
+            }
+        }
+    }
+
+    private static void spawnSingleDefaultCam(ServerLevel level, ArenaData.DefaultCam def) {
+        StickyCamEntity cam = Breachable.STICKY_CAM_ENTITY.get().create(level);
+        if (cam == null) return;
+        cam.moveTo(def.x(), def.y(), def.z(), def.yaw(), def.pitch());
+        cam.setYHeadRot(def.yaw());
+        cam.setAnchor(def.attachBlock(), def.face(), def.x(), def.y(), def.z());
+        cam.configureAsDefaultCam(def.name());
+        level.addFreshEntity(cam);
+    }
+
+    private static void removePreviewDefaultCamByName(ServerLevel level, String camName) {
+        for (Entity e : getAllEntitiesCopy(level)) {
+            if (e instanceof StickyCamEntity sc && sc.isDefaultCam() && sc.getCamLabel().equalsIgnoreCase(camName)) {
+                DroneManager.onDroneRemoved(level, sc, false);
+                sc.discard();
+            }
+        }
+    }
+
+    private static List<Entity> getAllEntitiesCopy(ServerLevel level) {
+        List<Entity> out = new ArrayList<>();
+        for (Entity e : level.getAllEntities()) out.add(e);
+        return out;
+    }
+
+    public static boolean deleteSitePair(ServerLevel level, String pairName) {
+        ArenaData data = ArenaData.get(level);
+        ArenaData.ArenaConfig arena = data.getSelectedArena();
+        if (arena == null) return false;
+        boolean rem = arena.sitePairs.removeIf(p -> p.name.equalsIgnoreCase(pairName));
+        if (rem) {
+            LOCKED_SITE_PAIRS.remove(pairName);
+            data.markDirty();
+        }
+        return rem;
     }
 
     @Nullable
     private static ArenaData.PlantSite findSiteAt(ServerLevel level, Vec3 pos) {
         ArenaData.ArenaConfig arena = ArenaData.get(level).getArenas().get(activeArenaName);
         if (arena == null) return null;
-        for (ArenaData.PlantSite site : arena.plantSites) {
+        for (ArenaData.PlantSite site : getActiveRoundPlantSites(arena)) {
             if (site.contains(pos.x, pos.y, pos.z)) return site;
         }
         return null;
     }
 
+    /** Sends site floor-ring particles ONLY to players allowed to see them (DEF/SPEC always; ATK only after locating bombs). */
     private static void spawnSiteRingParticles(ServerLevel level, ArenaData.PlantSite site) {
         int steps = 16;
         double cx = site.center().getX() + 0.5;
         double cy = site.center().getY() + 0.15;
         double cz = site.center().getZ() + 0.5;
         double r = site.radius();
-        for (int i = 0; i < steps; i++) {
-            double ang = (i * Math.PI * 2.0) / steps;
-            level.sendParticles(SITE_PARTICLE, cx + Math.cos(ang) * r, cy, cz + Math.sin(ang) * r, 1, 0, 0, 0, 0);
+
+        for (ServerPlayer sp : level.players()) {
+            String side = getPlayerTeam(sp.getUUID());
+            if ("ATK".equals(side) && !bombsLocatedThisRound) continue;
+            if (!"ATK".equals(side) && !"DEF".equals(side) && !"SPEC".equals(side)) continue;
+            if (sp.distanceToSqr(cx, cy, cz) > 48.0 * 48.0) continue;
+
+            for (int i = 0; i < steps; i++) {
+                double ang = (i * Math.PI * 2.0) / steps;
+                level.sendParticles(sp, SITE_PARTICLE, false, cx + Math.cos(ang) * r, cy, cz + Math.sin(ang) * r, 1, 0, 0, 0, 0);
+            }
         }
+    }
+
+    /**
+     * Checks whether any living Attacker (via piloted Drone or direct on-foot line-of-sight)
+     * has spotted at least one active Bomb Site of the round's chosen Site Pair.
+     */
+    private static void tickBombDiscovery(ServerLevel level) {
+        if (!Wave8Config.BOMB_DISCOVERY_ENABLED.get()) return;
+        ArenaData.ArenaConfig arena = ArenaData.get(level).getArenas().get(activeArenaName);
+        if (arena == null || !"BOMB".equals(arena.gameMode)) return;
+
+        List<ArenaData.PlantSite> activeSites = getActiveRoundPlantSites(arena);
+        if (activeSites.isEmpty()) return;
+
+        double droneRange = Wave8Config.BOMB_DISCOVERY_DRONE_RANGE.get();
+        double playerRange = Wave8Config.BOMB_DISCOVERY_PLAYER_RANGE.get();
+
+        for (UUID uuid : ALIVE_THIS_ROUND) {
+            if (!"ATK".equals(PLAYER_TEAM.get(uuid))) continue;
+            ServerPlayer atk = level.getServer().getPlayerList().getPlayer(uuid);
+            if (atk == null || !atk.isAlive() || atk.isSpectator()) continue;
+
+            // 1. Check active piloted Drone (Recon Drone, Override Drone, Demolition Drone, or hacked Cam!)
+            ReconDroneEntity drone = DroneManager.getPilotedDrone(level, atk);
+            if (drone != null && !drone.isJammed()) {
+                for (ArenaData.PlantSite site : activeSites) {
+                    if (canViewerSpotSite(level, drone, drone.getEyePosition(), drone.getLookAngle(), site, droneRange, 0.42)) {
+                        onBombsLocated(level, arena);
+                        return;
+                    }
+                }
+            }
+
+            // 2. Check Attacker on foot (direct sightline or walking into a site)
+            for (ArenaData.PlantSite site : activeSites) {
+                if (canViewerSpotSite(level, atk, atk.getEyePosition(), atk.getLookAngle(), site, playerRange, 0.50)) {
+                    onBombsLocated(level, arena);
+                    return;
+                }
+            }
+        }
+    }
+
+    private static boolean canViewerSpotSite(
+            ServerLevel level,
+            Entity viewer,
+            Vec3 eye,
+            Vec3 lookRaw,
+            ArenaData.PlantSite site,
+            double maxRange,
+            double minDot
+    ) {
+        if (site.contains(viewer.getX(), viewer.getY(), viewer.getZ())) {
+            return true;
+        }
+        double cx = site.center().getX() + 0.5;
+        double cy = site.center().getY();
+        double cz = site.center().getZ() + 0.5;
+
+        double dx = cx - eye.x;
+        double dy = (cy + 1.0) - eye.y;
+        double dz = cz - eye.z;
+        double distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq > maxRange * maxRange || distSq < 0.04) {
+            return false;
+        }
+
+        Vec3 look = lookRaw.normalize();
+        double[] probeOffsetsY = { 0.55, 1.15, 1.75 };
+        for (double py : probeOffsetsY) {
+            Vec3 target = new Vec3(cx, cy + py, cz);
+            Vec3 toSite = target.subtract(eye);
+            double dist = toSite.length();
+            if (dist < 0.1) return true;
+            if (toSite.scale(1.0 / dist).dot(look) < minDot) continue;
+
+            BlockHitResult clip = level.clip(new ClipContext(
+                    eye, target, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, viewer
+            ));
+            if (clip.getType() == HitResult.Type.MISS
+                    || clip.getLocation().distanceTo(eye) + 0.9 >= dist) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Fires once per round when Attackers discover one of the active Bomb Sites. */
+    private static void onBombsLocated(ServerLevel level, ArenaData.ArenaConfig arena) {
+        if (bombsLocatedThisRound) return;
+        bombsLocatedThisRound = true;
+
+        Component atkTitle = Component.translatable("title.breachable.bombs_located_atk");
+        Component atkSub = Component.translatable("subtitle.breachable.bombs_located_atk");
+        Component atkChat = Component.translatable("msg.breachable.bombs_located_atk");
+
+        Component defTitle = Component.translatable("title.breachable.bombs_located_def");
+        Component defSub = Component.translatable("subtitle.breachable.bombs_located_def");
+        Component defChat = Component.translatable("msg.breachable.bombs_located_def");
+
+        for (ServerPlayer sp : level.getServer().getPlayerList().getPlayers()) {
+            String side = getPlayerTeam(sp.getUUID());
+            if ("ATK".equals(side)) {
+                sp.connection.send(new ClientboundSetTitlesAnimationPacket(5, 45, 10));
+                sp.connection.send(new ClientboundSetTitleTextPacket(atkTitle));
+                sp.connection.send(new ClientboundSetSubtitleTextPacket(atkSub));
+                sp.sendSystemMessage(atkChat);
+                sp.playNotifySound(SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 0.95f, 1.35f);
+                sp.playNotifySound(SoundEvents.NOTE_BLOCK_CHIME.value(), SoundSource.PLAYERS, 0.75f, 1.55f);
+            } else if ("DEF".equals(side)) {
+                sp.connection.send(new ClientboundSetTitlesAnimationPacket(5, 45, 10));
+                sp.connection.send(new ClientboundSetTitleTextPacket(defTitle));
+                sp.connection.send(new ClientboundSetSubtitleTextPacket(defSub));
+                sp.sendSystemMessage(defChat);
+                sp.playNotifySound(SoundEvents.NOTE_BLOCK_PLING.value(), SoundSource.PLAYERS, 0.9f, 0.65f);
+                sp.playNotifySound(SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.PLAYERS, 0.85f, 0.55f);
+            } else if ("SPEC".equals(side)) {
+                sp.sendSystemMessage(atkChat);
+            }
+        }
+
+        broadcastBombSiteMarkers(level);
+    }
+
+    /** Sends the appropriate 3D Bomb Site markers to all online players. */
+    private static void broadcastBombSiteMarkers(ServerLevel level) {
+        if (level == null || level.getServer() == null) return;
+        for (ServerPlayer sp : level.getServer().getPlayerList().getPlayers()) {
+            sendBombSiteMarkersToPlayer(level, sp);
+        }
+    }
+
+    private static void sendBombSiteMarkersToPlayer(ServerLevel level, ServerPlayer player) {
+        if (!Wave8Config.BOMB_DISCOVERY_SHOW_MARKERS.get()
+                || (phase != Phase.PREP && phase != Phase.ACTION && phase != Phase.PLANTED)) {
+            PacketDistributor.sendToPlayer(player, BombSiteSyncPayload.inactive());
+            return;
+        }
+        String side = getPlayerTeam(player.getUUID());
+        if (!"ATK".equals(side) && !"DEF".equals(side) && !"SPEC".equals(side)) {
+            PacketDistributor.sendToPlayer(player, BombSiteSyncPayload.inactive());
+            return;
+        }
+        boolean isAtk = "ATK".equals(side);
+        if (isAtk && !bombsLocatedThisRound && phase != Phase.PLANTED) {
+            PacketDistributor.sendToPlayer(player, BombSiteSyncPayload.inactive());
+            return;
+        }
+
+        ArenaData.ArenaConfig arena = ArenaData.get(level).getArenas().get(activeArenaName);
+        if (arena == null || !"BOMB".equals(arena.gameMode)) {
+            PacketDistributor.sendToPlayer(player, BombSiteSyncPayload.inactive());
+            return;
+        }
+
+        List<ArenaData.PlantSite> activeSites = getActiveRoundPlantSites(arena);
+        List<BombSiteSyncPayload.SiteMarker> markers = new ArrayList<>(activeSites.size());
+        for (int i = 0; i < activeSites.size(); i++) {
+            ArenaData.PlantSite s = activeSites.get(i);
+            String shortLbl = shortSiteLetter(s.name(), i);
+            markers.add(new BombSiteSyncPayload.SiteMarker(
+                    shortLbl,
+                    s.center().getX() + 0.5,
+                    s.center().getY(),
+                    s.center().getZ() + 0.5,
+                    s.radius()
+            ));
+        }
+
+        boolean hasPlanted = (phase == Phase.PLANTED && plantedDefuserPos != null);
+        double px = hasPlanted ? (plantedDefuserPos.getX() + 0.5) : 0.0;
+        double py = hasPlanted ? plantedDefuserPos.getY() : 0.0;
+        double pz = hasPlanted ? (plantedDefuserPos.getZ() + 0.5) : 0.0;
+
+        PacketDistributor.sendToPlayer(player, new BombSiteSyncPayload(
+                true, isAtk, hasPlanted, px, py, pz, activeSitePairName, markers
+        ));
+    }
+
+    private static String shortSiteLetter(String rawName, int idx) {
+        if (rawName != null) {
+            String trimmed = rawName.trim();
+            if (trimmed.endsWith("[A]") || trimmed.equalsIgnoreCase("A")) return "A";
+            if (trimmed.endsWith("[B]") || trimmed.equalsIgnoreCase("B")) return "B";
+            if (trimmed.length() <= 3 && !trimmed.isEmpty()) return trimmed.toUpperCase();
+        }
+        return idx == 0 ? "A" : (idx == 1 ? "B" : ("S" + (idx + 1)));
     }
 
     private static int countTeam(ServerLevel level, String side) {
@@ -2184,12 +3931,12 @@ public final class MatchManager {
         return combined;
     }
 
-    private static String getCombatantTeam(UUID id) {
+    public static String getCombatantTeam(UUID id) {
         String bt = BOT_TEAM.get(id);
         return bt != null ? bt : getPlayerTeam(id);
     }
 
-    private static String getCombatantName(ServerLevel level, UUID id) {
+    public static String getCombatantName(ServerLevel level, UUID id) {
         String bn = BOT_NAME.get(id);
         if (bn != null && !bn.isEmpty()) return bn;
         ServerPlayer sp = level.getServer().getPlayerList().getPlayer(id);
@@ -2198,10 +3945,14 @@ public final class MatchManager {
 
     private static void clearMatchBots(@Nullable ServerLevel level) {
         if (level != null) {
+            List<SquadMinionEntity> toDiscard = new ArrayList<>();
             for (net.minecraft.world.entity.Entity e : level.getAllEntities()) {
                 if (e instanceof SquadMinionEntity bot && bot.isMatchBot()) {
-                    bot.discard();
+                    toDiscard.add(bot);
                 }
+            }
+            for (SquadMinionEntity bot : toDiscard) {
+                bot.discard();
             }
         }
         BOT_TEAM.clear();
@@ -2221,12 +3972,12 @@ public final class MatchManager {
         List<SquadMinionEntity> spawned = new ArrayList<>();
         if (count <= 0) return spawned;
 
-        List<ArenaData.SpawnPoint> spawns = side.equals("ATK") ? arena.atkSpawns : arena.defSpawns;
+        List<ArenaData.SpawnPoint> spawns = side.equals("ATK") ? arena.atkSpawns : getEffectiveDefSpawnsForRound(arena);
         if (spawns.isEmpty()) return spawned;
 
         List<ArenaData.KitDefinition> pool = new ArrayList<>();
         for (ArenaData.KitDefinition k : data.getKits().values()) {
-            if (k.allowedFor(side)) pool.add(k);
+            if (k.allowedFor(side) && !BANNED_KITS.contains(k.name)) pool.add(k);
         }
         java.util.Collections.shuffle(pool, BOT_RNG);
 
@@ -2264,6 +4015,8 @@ public final class MatchManager {
             UUID skinSeed = new UUID(0x425245414348L ^ (roundNumber * 31L + i), (side.hashCode() * 997L) ^ (i * 131L + 7L));
             Vec3 initialObj = pickBotObjectiveFor(level, side, i);
             bot.configureForMatch(side, sbTeamName, i, callsign, skinSeed, initialObj != null ? initialObj : new Vec3(sp.x(), sp.y(), sp.z()));
+            bot.setCustomName(Component.literal(callsign));
+            bot.setCustomNameVisible(false);
 
             if (chosenKit != null) {
                 bot.applyKitDefinition(chosenKit, level);
@@ -2292,8 +4045,9 @@ public final class MatchManager {
         if (arena == null) arena = ArenaData.get(level).getSelectedArena();
         if (arena == null) return null;
 
-        if (!arena.plantSites.isEmpty()) {
-            ArenaData.PlantSite site = arena.plantSites.get(Math.abs(slotIdx + roundNumber) % arena.plantSites.size());
+        List<ArenaData.PlantSite> activeSites = getActiveRoundPlantSites(arena);
+        if (!activeSites.isEmpty()) {
+            ArenaData.PlantSite site = activeSites.get(Math.abs(slotIdx + roundNumber) % activeSites.size());
             double angle = (slotIdx * 1.7) % (Math.PI * 2.0);
             double r = side.equals("DEF") ? Math.min(2.6, site.radius() * 0.65) : 1.0;
             return new Vec3(
@@ -2303,7 +4057,7 @@ public final class MatchManager {
             );
         }
 
-        List<ArenaData.SpawnPoint> targetSpawns = side.equals("ATK") ? arena.defSpawns : arena.atkSpawns;
+        List<ArenaData.SpawnPoint> targetSpawns = side.equals("ATK") ? getEffectiveDefSpawnsForRound(arena) : arena.atkSpawns;
         if (!targetSpawns.isEmpty()) {
             ArenaData.SpawnPoint sp = targetSpawns.get(Math.abs(slotIdx) % targetSpawns.size());
             return new Vec3(sp.x(), sp.y(), sp.z());
@@ -2360,6 +4114,7 @@ public final class MatchManager {
 
         plantedDefuserPos = pos;
         plantedSiteName = site.name();
+        bombsLocatedThisRound = true;
         MatchStatsTracker.recordBotPlant(bot.getUUID(), BOT_NAME.getOrDefault(bot.getUUID(), bot.getBotCallsign()), "ATK");
         phase = Phase.PLANTED;
         phaseTotalTicks = Math.max(100, BreachConfig.MATCH_DEFUSE_TIMER_SECONDS.get() * 20);
@@ -2374,6 +4129,7 @@ public final class MatchManager {
         playSoundToAll(level, SoundEvents.BEACON_ACTIVATE, 1.1f, 1.3f);
         updateBossBar(level);
         broadcastSync(level);
+        broadcastBombSiteMarkers(level);
         return true;
     }
 

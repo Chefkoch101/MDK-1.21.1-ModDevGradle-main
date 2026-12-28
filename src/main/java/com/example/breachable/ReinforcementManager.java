@@ -144,14 +144,10 @@ public final class ReinforcementManager {
      * Verifies a block is still reinforced; prunes stale entries if it was manually broken or replaced.
      */
     public static boolean isValidReinforcedBlock(ServerLevel level, BlockPos pos) {
-        BlockState state = level.getBlockState(pos);
-        if (ReinforcementBlock.isReinforced(state)) {
-            return true;
-        }
-
         ReinforcementData data = ReinforcementData.get(level);
         if (!data.isReinforced(pos)) return false;
 
+        BlockState state = level.getBlockState(pos);
         boolean isChiseled = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace().equals("chiselsandbits");
         if (isChiseled || state.is(Blocks.IRON_BLOCK)) {
             return true;
@@ -186,7 +182,7 @@ public final class ReinforcementManager {
         ReinforcementData data = ReinforcementData.get(level);
         ReinforcementData.ReinforcementGroup group = data.registerReinforcement(originalStates, clickedFace);
 
-        boolean chiselMode = false;
+        boolean chiselMode = BreachConfig.ENABLE_CHISEL_HOLES.get() && ModList.get().isLoaded("chiselsandbits");
         Vec3 standPos = computeWallStandPosition(level, player, panel.blocks, panel.frontFace, 0.84);
         float lockYaw = panel.frontFace.getOpposite().toYRot();
 
@@ -405,7 +401,7 @@ public final class ReinforcementManager {
         ReinforcementData data = ReinforcementData.get(level);
         ReinforcementData.ReinforcementGroup group = data.registerReinforcement(originalStates, clickedFace);
 
-        boolean chiselMode = false;
+        boolean chiselMode = BreachConfig.ENABLE_CHISEL_HOLES.get() && ModList.get().isLoaded("chiselsandbits");
         ACTIVE_DEPLOYMENTS.add(new ActiveDeployment(level.dimension(), group.id(), panel, chiselMode));
 
         if (!player.getAbilities().instabuild) {
@@ -503,80 +499,20 @@ public final class ReinforcementManager {
     private static void buildFullBlockRow(ServerLevel level, ActiveDeployment dep) {
         WallPanel panel = dep.panel;
         int blockY = panel.minY + dep.currentSlat;
-        ReinforcementBlock.Section section;
-        if (blockY == panel.minY) {
-            section = ReinforcementBlock.Section.BOTTOM;
-        } else if (blockY == panel.maxY) {
-            section = ReinforcementBlock.Section.TOP;
-        } else {
-            section = ReinforcementBlock.Section.MIDDLE;
-        }
-
-        BlockState reinforcedState = Breachable.REINFORCED_WALL_BLOCK.get().defaultBlockState()
-                .setValue(ReinforcementBlock.FACING, panel.frontFace)
-                .setValue(ReinforcementBlock.SECTION, section)
-                .setValue(ReinforcementBlock.ELECTRIFIED, false);
-
         for (BlockPos pos : panel.blocks) {
             if (pos.getY() != blockY) continue;
-            level.setBlock(pos, reinforcedState, 3);
-            level.sendParticles(
-                    ParticleTypes.ELECTRIC_SPARK,
-                    pos.getX() + 0.5, blockY + 0.9, pos.getZ() + 0.5,
-                    4, 0.3, 0.05, 0.3, 0.12
-            );
+            level.setBlock(pos, Blocks.IRON_BLOCK.defaultBlockState(), 3);
         }
         BlockPos sample = panel.blocks.iterator().next();
-        float pitch = 0.78f + (dep.currentSlat / (float) Math.max(1, dep.totalSlats)) * 0.28f;
-        level.playSound(null, new BlockPos(sample.getX(), blockY, sample.getZ()), SoundEvents.ANVIL_PLACE, SoundSource.BLOCKS, 0.75f, pitch);
+        level.playSound(null, new BlockPos(sample.getX(), blockY, sample.getZ()), SoundEvents.ANVIL_PLACE, SoundSource.BLOCKS, 0.7f, 1.0f);
     }
 
-    /** Shift+Right-Click teardown restores the original underlying wall block. */
+    /**
+     * Softwall teardown on Shift+Right-Click is disabled so crouching with the Blowtorch
+     * (or other gadgets) never accidentally reverts a reinforced wall back into a soft wall.
+     */
     public static void onRightClickBlock(PlayerInteractEvent.RightClickBlock event) {
-        if (event.getHand() != InteractionHand.MAIN_HAND) return;
-        Player player = event.getEntity();
-        if (!player.isShiftKeyDown()) return;
-        if (!(event.getLevel() instanceof ServerLevel level)) return;
-
-        if (!player.getAbilities().instabuild && !BreachConfig.REINFORCEMENT_ALLOW_TEARDOWN.get()) {
-            return;
-        }
-
-        BlockPos pos = event.getPos();
-        if (!isValidReinforcedBlock(level, pos)) return;
-
-        ReinforcementData data = ReinforcementData.get(level);
-        ReinforcementData.ReinforcementGroup group = data.getAt(pos);
-        if (group == null) return;
-
-        Map<BlockPos, BlockState> restored = new HashMap<>();
-        for (BlockPos p : group.blocks()) {
-            restored.put(p, group.getOriginalState(p));
-        }
-
-        List<BlockPos> blocks = data.removeGroup(group.id());
-        BlockHealthData healthData = BlockHealthData.get(level);
-        for (BlockPos p : blocks) {
-            healthData.remove(p);
-            level.setBlock(p, restored.getOrDefault(p, Blocks.STONE.defaultBlockState()), 3);
-            level.sendParticles(
-                    new BlockParticleOption(ParticleTypes.BLOCK, Blocks.IRON_BLOCK.defaultBlockState()),
-                    p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5,
-                    10, 0.3, 0.3, 0.3, 0.15
-            );
-        }
-
-        level.playSound(null, pos, SoundEvents.ANVIL_DESTROY, SoundSource.BLOCKS, 0.8f, 0.9f);
-
-        if (!player.getAbilities().instabuild) {
-            ItemStack returned = new ItemStack(Breachable.REINFORCEMENT_ITEM.get());
-            if (!player.getInventory().add(returned)) {
-                player.drop(returned, false);
-            }
-        }
-
-        event.setCanceled(true);
-        event.setCancellationResult(InteractionResult.SUCCESS);
+        // Intentionally disabled: reinforcements stay reinforced until hard-breached or map-reset.
     }
 
     /**
@@ -626,8 +562,7 @@ public final class ReinforcementManager {
     }
 
     public static boolean isClientArmoredBlock(Level level, BlockPos pos, BlockState state) {
-        if (ReinforcementBlock.isReinforced(state)
-                || state.is(Blocks.IRON_BLOCK) || state.is(Blocks.OBSIDIAN)
+        if (state.is(Blocks.IRON_BLOCK) || state.is(Blocks.OBSIDIAN)
                 || state.is(Blocks.REINFORCED_DEEPSLATE) || state.is(Blocks.NETHERITE_BLOCK)) {
             return true;
         }

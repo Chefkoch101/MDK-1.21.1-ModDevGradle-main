@@ -66,6 +66,16 @@ public final class BreachHandler {
         FoamData.get(level).removeFoamBlock(pos);
         RazorWireData.get(level).removeWire(pos);
         EntryTrapData.get(level).removeTrap(pos);
+        SnapTrapManager.onBlockBreak(level, pos);
+        SanityStationManager.onBlockBreak(level, pos);
+        ArmorPackManager.onBlockBreak(level, pos);
+        OverclockRelayManager.onBlockBreak(level, pos);
+        BadCompositionManager.onBlockBreak(level, pos);
+        BadDoctorManager.onBlockBreak(level, pos);
+        if (KineticBarrierManager.handleDirectBlockBreak(level, event.getPlayer(), pos)) {
+            event.setCanceled(true);
+            return;
+        }
 
         ShieldData.PlacedShield shield = ShieldData.get(level).getAt(pos);
         if (shield != null) {
@@ -108,7 +118,13 @@ public final class BreachHandler {
                 || MuteManager.tryDestroyJammerAt(level, pos)
                 || BreachChargeManager.tryDestroyChargeAt(level, pos)
                 || ThermiteManager.tryDestroyChargeAt(level, pos)
-                || EntryTrapManager.tryDestroyTrapAt(level, pos)) {
+                || EntryTrapManager.tryDestroyTrapAt(level, pos)
+                || SnapTrapManager.tryBulletHitAt(level, pos, rawBulletDamage)
+                || SanityStationManager.tryBulletHitAt(level, pos, rawBulletDamage)
+                || ArmorPackManager.tryBulletHitAt(level, pos, rawBulletDamage)
+                || OverclockRelayManager.tryBulletHitAt(level, pos, rawBulletDamage)
+                || BadCompositionManager.tryBulletHitAt(level, pos, rawBulletDamage)
+                || BadDoctorManager.tryBulletHitAt(level, pos, rawBulletDamage)) {
             if (eventObj instanceof ICancellableEvent cancellable) {
                 cancellable.setCanceled(true);
             }
@@ -120,6 +136,13 @@ public final class BreachHandler {
             Vec3 loc = hit.getLocation();
             level.sendParticles(ParticleTypes.ELECTRIC_SPARK, loc.x, loc.y, loc.z, 6, 0.06, 0.06, 0.06, 0.14);
             level.playSound(null, pos, SoundEvents.SHIELD_BLOCK, SoundSource.BLOCKS, 0.55f, 1.35f);
+            return;
+        }
+
+        if (KineticBarrierData.get(level).isBarrierBlock(pos)) {
+            Vec3 loc = hit.getLocation();
+            level.sendParticles(ParticleTypes.CRIT, loc.x, loc.y, loc.z, 6, 0.06, 0.06, 0.06, 0.14);
+            level.playSound(null, pos, SoundEvents.SHIELD_BLOCK, SoundSource.BLOCKS, 0.55f, 0.85f);
             return;
         }
 
@@ -235,7 +258,13 @@ public final class BreachHandler {
                 || MuteManager.tryDestroyJammerAt(level, pos)
                 || BreachChargeManager.tryDestroyChargeAt(level, pos)
                 || ThermiteManager.tryDestroyChargeAt(level, pos)
-                || EntryTrapManager.tryDestroyTrapAt(level, pos)) {
+                || EntryTrapManager.tryDestroyTrapAt(level, pos)
+                || SnapTrapManager.tryBulletHitAt(level, pos, rawBulletDamage)
+                || SanityStationManager.tryBulletHitAt(level, pos, rawBulletDamage)
+                || ArmorPackManager.tryBulletHitAt(level, pos, rawBulletDamage)
+                || OverclockRelayManager.tryBulletHitAt(level, pos, rawBulletDamage)
+                || BadCompositionManager.tryBulletHitAt(level, pos, rawBulletDamage)
+                || BadDoctorManager.tryBulletHitAt(level, pos, rawBulletDamage)) {
             return;
         }
 
@@ -243,6 +272,12 @@ public final class BreachHandler {
             Vec3 loc = hit.getLocation();
             level.sendParticles(ParticleTypes.ELECTRIC_SPARK, loc.x, loc.y, loc.z, 5, 0.06, 0.06, 0.06, 0.14);
             level.playSound(null, pos, SoundEvents.SHIELD_BLOCK, SoundSource.BLOCKS, 0.5f, 1.35f);
+            return;
+        }
+
+        if (KineticBarrierData.get(level).isBarrierBlock(pos)) {
+            Vec3 loc = hit.getLocation();
+            level.sendParticles(ParticleTypes.CRIT, loc.x, loc.y, loc.z, 5, 0.06, 0.06, 0.06, 0.14);
             return;
         }
 
@@ -359,6 +394,7 @@ public final class BreachHandler {
 
             LivingEntity livingOwner = owner instanceof LivingEntity l ? l : null;
             DamageSource src = level.damageSources().mobProjectile(ammo, livingOwner);
+            MatchStatsTracker.tagHitContext(target.getUUID(), null, headshot, true, level.getServer().getTickCount());
             target.invulnerableTime = 0;
             target.hurt(src, wallbangDamage);
 
@@ -408,6 +444,13 @@ public final class BreachHandler {
         RazorWireManager.onExplosion(level, center, rawRadius);
         EntryTrapManager.onExplosion(level, center, rawRadius);
         ShieldManager.onExplosion(level, center, rawRadius, blastPen);
+        SnapTrapManager.onExplosion(level, center, rawRadius);
+        SanityStationManager.onExplosion(level, center, rawRadius);
+        ArmorPackManager.onExplosion(level, center, rawRadius);
+        OverclockRelayManager.onExplosion(level, center, rawRadius);
+        BadCompositionManager.onExplosion(level, center, rawRadius);
+        BadDoctorManager.onExplosion(level, center, rawRadius);
+        KineticBarrierManager.onExplosion(level, center, rawRadius);
 
         Set<BlockPos> handled;
 

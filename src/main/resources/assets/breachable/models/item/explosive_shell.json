@@ -1,0 +1,207 @@
+{
+  "textures": {
+    "brass": "breachable:item/explosive_shell_brass",
+    "warhead": "breachable:item/explosive_shell_warhead",
+    "particle": "breachable:item/explosive_shell_brass"
+  },
+  "elements": [
+    {
+      "from": [
+        6.1,
+        1.0,
+        6.1
+      ],
+      "to": [
+        9.9,
+        2.0,
+        9.9
+      ],
+      "faces": {
+        "north": {
+          "texture": "#brass"
+        },
+        "south": {
+          "texture": "#brass"
+        },
+        "east": {
+          "texture": "#brass"
+        },
+        "west": {
+          "texture": "#brass"
+        },
+        "up": {
+          "texture": "#brass"
+        },
+        "down": {
+          "texture": "#brass"
+        }
+      }
+    },
+    {
+      "from": [
+        6.5,
+        2.0,
+        6.5
+      ],
+      "to": [
+        9.5,
+        9.2,
+        9.5
+      ],
+      "faces": {
+        "north": {
+          "texture": "#brass"
+        },
+        "south": {
+          "texture": "#brass"
+        },
+        "east": {
+          "texture": "#brass"
+        },
+        "west": {
+          "texture": "#brass"
+        },
+        "up": {
+          "texture": "#brass"
+        },
+        "down": {
+          "texture": "#brass"
+        }
+      }
+    },
+    {
+      "from": [
+        6.7,
+        9.2,
+        6.7
+      ],
+      "to": [
+        9.3,
+        13.4,
+        9.3
+      ],
+      "faces": {
+        "north": {
+          "texture": "#warhead"
+        },
+        "south": {
+          "texture": "#warhead"
+        },
+        "east": {
+          "texture": "#warhead"
+        },
+        "west": {
+          "texture": "#warhead"
+        },
+        "up": {
+          "texture": "#warhead"
+        },
+        "down": {
+          "texture": "#warhead"
+        }
+      }
+    },
+    {
+      "from": [
+        7.2,
+        13.4,
+        7.2
+      ],
+      "to": [
+        8.8,
+        15.0,
+        8.8
+      ],
+      "faces": {
+        "north": {
+          "texture": "#brass"
+        },
+        "south": {
+          "texture": "#brass"
+        },
+        "east": {
+          "texture": "#brass"
+        },
+        "west": {
+          "texture": "#brass"
+        },
+        "up": {
+          "texture": "#brass"
+        },
+        "down": {
+          "texture": "#brass"
+        }
+      }
+    }
+  ],
+  "display": {
+    "thirdperson_righthand": {
+      "rotation": [
+        15,
+        0,
+        0
+      ],
+      "translation": [
+        0,
+        2.0,
+        1.0
+      ],
+      "scale": [
+        0.55,
+        0.55,
+        0.55
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        35,
+        0
+      ],
+      "translation": [
+        0,
+        2.5,
+        0
+      ],
+      "scale": [
+        0.65,
+        0.65,
+        0.65
+      ]
+    },
+    "ground": {
+      "rotation": [
+        90,
+        0,
+        0
+      ],
+      "translation": [
+        0,
+        1.0,
+        0
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    "gui": {
+      "rotation": [
+        28,
+        -42,
+        -32
+      ],
+      "translation": [
+        0,
+        0.5,
+        0
+      ],
+      "scale": [
+        1.05,
+        1.05,
+        1.05
+      ]
+    }
+  }
+}

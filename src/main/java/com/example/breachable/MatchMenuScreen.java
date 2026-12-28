@@ -25,14 +25,20 @@ public class MatchMenuScreen extends Screen {
     private static final int MAP_REL_Y = 74;
     private static final int MAP_SIZE = 142;
 
-    private int activeTab = 0; // 0 = LOBBY/TEAMS, 1 = KITS, 2 = SPAWNS, 3 = ADMIN SETUP
+    private int activeTab = 0; // 0 = LOBBY/TEAMS, 1 = KITS/BANS, 2 = SPAWNS, 3 = STATS, 4 = ADMIN SETUP
     private long lastBuiltRevision = -1L;
     private long lastBuiltMapRevision = -1L;
+    private long lastBuiltStatsRevision = -1L;
+    private String statsSortMode = "POINTS";
+    private int statsSubView = 0; // 0 = PLAYERS, 1 = OP_SELF, 2 = OP_GLOBAL
+    private String opStatsSortMode = "PLAYED";
+    private int statsScrollRow = 0;
     private String kitTeamChoice = "ANY";
     private String adminSpawnViewTeam = "AUTO"; // "AUTO", "ATK", "DEF"
     private String draftName = "";
     private boolean openedInChoosing = false;
     private boolean localReady = false;
+    private String lastSyncedPhase = "";
 
     private String mapViewMode = "AUTO"; // "AUTO", "TOP", "SLICE"
     private Integer customSliceY = null;
@@ -40,6 +46,8 @@ public class MatchMenuScreen extends Screen {
     private int kitScrollRow = 0;
     private int spawnScrollRow = 0;
     private int sitePage = 0;
+    private int adminSubMode = 0; // 0 = Site Pairs, 1 = Legacy Sites, 2 = Default Cams
+    private String selectedAdminSitePair = "";
 
     private EditBox nameBox;
     private int left;
@@ -60,10 +68,11 @@ public class MatchMenuScreen extends Screen {
         this.left = (this.width - PANEL_W) / 2;
         this.top = (this.height - PANEL_H) / 2;
         MatchSyncPayload st = MatchClientState.getLatest();
-        if (st != null && st.phase().equals("CHOOSING")) {
+        if (st != null) this.lastSyncedPhase = st.phase();
+        if (st != null && (st.phase().equals("CHOOSING") || st.phase().equals("BANNING") || st.phase().equals("MAP_SELECT"))) {
             this.openedInChoosing = true;
             if (st.myTeam().equals("ATK") || st.myTeam().equals("DEF")) {
-                this.activeTab = 1; // Open directly on the Kits tab
+                this.activeTab = 1; // Open directly on the Kits / Ban tab
             }
         }
         rebuildTabWidgets();
@@ -72,12 +81,17 @@ public class MatchMenuScreen extends Screen {
     public void checkForSyncRefresh() {
         boolean matchChanged = MatchClientState.getRevision() != lastBuiltRevision;
         boolean mapChanged = activeTab == 2 && ArenaMapClientState.getRevision() != lastBuiltMapRevision;
+        boolean statsChanged = activeTab == 3 && CareerStatsClientState.getRevision() != lastBuiltStatsRevision;
 
-        if (matchChanged || mapChanged) {
+        if (matchChanged || mapChanged || statsChanged) {
             MatchSyncPayload st = MatchClientState.getLatest();
-            if (openedInChoosing && st != null && !st.phase().equals("CHOOSING")) {
+            if (openedInChoosing && st != null && !st.phase().equals("CHOOSING") && !st.phase().equals("BANNING") && !st.phase().equals("MAP_SELECT")) {
                 this.onClose();
                 return;
+            }
+            if (st != null && !st.phase().equals(lastSyncedPhase)) {
+                lastSyncedPhase = st.phase();
+                localReady = false;
             }
             boolean hadFocus = this.nameBox != null && this.nameBox.isFocused();
             rebuildTabWidgets();
@@ -130,8 +144,25 @@ public class MatchMenuScreen extends Screen {
         return st.isAdmin() ? 5 : 6;
     }
 
+    private boolean isDefSiteVotingView(MatchSyncPayload st, String viewTeam) {
+        return "DEF".equals(viewTeam) && "BOMB".equals(st.gameMode()) && st.effectiveUseSitePairs() && !st.sitePairSummaries().isEmpty();
+    }
+
+    private static int getSiteVoteCount(MatchSyncPayload st, String pairName) {
+        String prefix = pairName + ":";
+        for (String s : st.siteVoteCounts()) {
+            if (s.startsWith(prefix)) {
+                try { return Integer.parseInt(s.substring(prefix.length())); } catch (NumberFormatException ignored) {}
+            }
+        }
+        return 0;
+    }
+
     private int getSpawnMaxScroll(MatchSyncPayload st) {
         String viewTeam = resolvedSpawnViewTeam(st);
+        if (isDefSiteVotingView(st, viewTeam)) {
+            return Math.max(0, st.sitePairSummaries().size() - getSpawnVisibleRows(st));
+        }
         List<String> spawns = viewTeam.equals("DEF") ? st.defSpawnNames() : st.atkSpawnNames();
         return Math.max(0, spawns.size() - getSpawnVisibleRows(st));
     }
@@ -170,6 +201,18 @@ public class MatchMenuScreen extends Screen {
                         spawnScrollRow = next;
                         rebuildTabWidgets();
                     }
+                    return true;
+                }
+            } else if (activeTab == 3) {
+                CareerStatsPayload cp = CareerStatsClientState.getLatest();
+                int total = 0;
+                if (cp != null) {
+                    total = (statsSubView == 0) ? cp.leaderboard().size()
+                            : ((statsSubView == 1) ? cp.selfOperators().size() : cp.globalOperators().size());
+                }
+                int max = Math.max(0, total - 8);
+                if (max > 0) {
+                    statsScrollRow = Math.max(0, Math.min(max, statsScrollRow + delta));
                     return true;
                 }
             }
@@ -256,17 +299,30 @@ public class MatchMenuScreen extends Screen {
         this.nameBox = null;
         this.lastBuiltRevision = MatchClientState.getRevision();
         this.lastBuiltMapRevision = ArenaMapClientState.getRevision();
+        this.lastBuiltStatsRevision = CareerStatsClientState.getRevision();
 
         MatchSyncPayload st = MatchClientState.getLatest();
         boolean isAdmin = st != null && st.isAdmin();
 
-        // Top Navigation Tabs
-        int tabCount = isAdmin ? 4 : 3;
-        int tabW = (PANEL_W - 16 - (tabCount - 1) * 4) / tabCount;
+        // Top Navigation Tabs: LOBBY | KITS/BANS | SPAWNS | STATS | (ADMIN)
+        int tabCount = isAdmin ? 5 : 4;
+        int tabW = (PANEL_W - 16 - (tabCount - 1) * 3) / tabCount;
+        boolean isBanning = st != null && st.phase().equals("BANNING");
+        boolean isMapSelect = st != null && st.phase().equals("MAP_SELECT");
+        boolean defSiteVotePrompt = st != null
+                && "DEF".equals(st.myTeam())
+                && "BOMB".equals(st.gameMode())
+                && st.effectiveUseSitePairs()
+                && !st.sitePairSummaries().isEmpty()
+                && (st.phase().equals("CHOOSING") || st.phase().equals("LOBBY"));
+        String spawnsTabLbl = defSiteVotePrompt
+                ? (st.mySiteVote().isEmpty() ? "§e★ " : "§b✔ ") + I18n.get("gui.breachable.tab.sites")
+                : I18n.get("gui.breachable.tab.spawns");
         String[] labels = {
                 I18n.get("gui.breachable.tab.lobby"),
-                I18n.get("gui.breachable.tab.kits"),
-                I18n.get("gui.breachable.tab.spawns"),
+                isMapSelect ? "§e" + I18n.get("gui.breachable.tab.map_select") : (isBanning ? "§c" + I18n.get("gui.breachable.tab.bans") : I18n.get("gui.breachable.tab.kits")),
+                spawnsTabLbl,
+                I18n.get("gui.breachable.tab.stats"),
                 I18n.get("gui.breachable.tab.admin")
         };
 
@@ -277,13 +333,16 @@ public class MatchMenuScreen extends Screen {
                 this.activeTab = idx;
                 if (idx == 2 && st != null) {
                     requestMapSnapshot(st);
+                } else if (idx == 3) {
+                    send("REQUEST_STATS", statsSortMode, "");
                 }
                 rebuildTabWidgets();
-            }).bounds(left + 8 + i * (tabW + 4), top + 28, tabW, 20).build());
+            }).bounds(left + 8 + i * (tabW + 3), top + 28, tabW, 20).build());
         }
 
-        // Top-right Ready button during choosing phase
-        if (st != null && st.phase().equals("CHOOSING") && (st.myTeam().equals("ATK") || st.myTeam().equals("DEF"))) {
+        // Top-right Ready button during BANNING & CHOOSING phases
+        if (st != null && (st.phase().equals("CHOOSING") || st.phase().equals("BANNING") || st.phase().equals("MAP_SELECT"))
+                && (st.myTeam().equals("ATK") || st.myTeam().equals("DEF"))) {
             this.addRenderableWidget(Button.builder(
                     Component.translatable(localReady ? "gui.breachable.btn.ready_active" : "gui.breachable.btn.ready"),
                     b -> {
@@ -307,10 +366,16 @@ public class MatchMenuScreen extends Screen {
         if (activeTab == 0) {
             buildLobbyTab(st, bodyY);
         } else if (activeTab == 1) {
-            buildKitsTab(st, bodyY);
+            if (st.phase().equals("MAP_SELECT")) {
+                buildMapSelectTab(st, bodyY);
+            } else {
+                buildKitsTab(st, bodyY);
+            }
         } else if (activeTab == 2) {
             buildSpawnsTab(st, bodyY);
-        } else if (activeTab == 3 && isAdmin) {
+        } else if (activeTab == 3) {
+            buildStatsTab(bodyY);
+        } else if (activeTab == 4 && isAdmin) {
             buildAdminTab(st, bodyY);
         }
     }
@@ -369,6 +434,45 @@ public class MatchMenuScreen extends Screen {
         }
     }
 
+    private int getMapVoteCount(MatchSyncPayload st, String arenaName) {
+        String prefix = arenaName + ":";
+        for (String entry : st.mapVoteCounts()) {
+            if (entry.startsWith(prefix)) {
+                try { return Integer.parseInt(entry.substring(prefix.length())); } catch (NumberFormatException ignored) {}
+            }
+        }
+        return 0;
+    }
+
+    private void buildMapSelectTab(MatchSyncPayload st, int y) {
+        List<String> cands = st.mapCandidates();
+        boolean canVote = st.myTeam().equals("ATK") || st.myTeam().equals("DEF");
+        boolean isBan = "BAN".equalsIgnoreCase(st.mapSelectMode());
+
+        int count = cands.size();
+        int cardW = count <= 3 ? 114 : 86;
+        int gap = 8;
+        int totalW = count * cardW + Math.max(0, count - 1) * gap;
+        int startX = left + (PANEL_W - totalW) / 2;
+        int cardY = y + 48;
+
+        for (int i = 0; i < count; i++) {
+            final String arenaName = cands.get(i);
+            boolean voted = arenaName.equals(st.myMapVote());
+            int votes = getMapVoteCount(st, arenaName);
+            String shortName = this.font.plainSubstrByWidth(arenaName, cardW - 14);
+            String prefix = voted ? (isBan ? "§c✕ " : "§a✔ ") : "§f";
+            String badge = votes > 0 ? (" §e[" + votes + "]") : "";
+
+            Button btn = Button.builder(
+                    Component.literal(prefix + shortName + badge),
+                    b -> send("VOTE_MAP", arenaName, "")
+            ).bounds(startX + i * (cardW + gap), cardY, cardW, 44).build();
+            btn.active = canVote;
+            this.addRenderableWidget(btn);
+        }
+    }
+
     private void buildKitsTab(MatchSyncPayload st, int y) {
         List<String> names = st.kitNames();
         List<String> teams = st.kitTeams();
@@ -388,16 +492,27 @@ public class MatchMenuScreen extends Screen {
         int startIdx = kitScrollRow * 2;
         int endIdx = Math.min(names.size(), startIdx + visibleRows * 2);
 
+        boolean isBanning = st.phase().equals("BANNING");
+        boolean canVoteBan = isBanning && (st.myTeam().equals("ATK") || st.myTeam().equals("DEF"));
+
         for (int i = startIdx; i < endIdx; i++) {
             int rel = i - startIdx;
             String kName = names.get(i);
             String kTeam = i < teams.size() ? teams.get(i) : "ANY";
             String takenBy = i < takenByList.size() ? takenByList.get(i) : "";
-            boolean lockedByTeammate = st.uniqueKitsPerTeam() && !takenBy.isEmpty();
-            boolean selected = kName.equals(st.myKit());
+            boolean isBanned = st.bannedKits().contains(kName);
+            boolean lockedByTeammate = !isBanning && st.uniqueKitsPerTeam() && !takenBy.isEmpty();
+            boolean selected = !isBanning && kName.equals(st.myKit());
+            boolean votedByMe = isBanning && kName.equals(st.myBanVote());
+            int voteCount = isBanning ? getBanVoteCount(st, kName) : 0;
 
             String text;
-            if (lockedByTeammate) {
+            if (isBanned) {
+                text = "§4✖ [BANNED] §8" + kName;
+            } else if (isBanning) {
+                String voteBadge = voteCount > 0 ? (" §c[" + voteCount + "]") : "";
+                text = (votedByMe ? "§c★ BAN: " : "§7") + kName + " §8[" + kTeam + "]" + voteBadge;
+            } else if (lockedByTeammate) {
                 String shortOwner = takenBy.length() > 9 ? takenBy.substring(0, 9) : takenBy;
                 text = "§8✕ " + kName + " §7(" + shortOwner + ")";
             } else {
@@ -410,13 +525,18 @@ public class MatchMenuScreen extends Screen {
             int bx = startX + col * (bw + gap);
             int by = listTop + row * 23;
 
-            int mainW = st.isAdmin() ? (bw - 56) : bw;
-            Button pickBtn = Button.builder(Component.literal(text), b -> send("SELECT_KIT", kName, ""))
-                    .bounds(bx, by, mainW, 20).build();
-            pickBtn.active = !lockedByTeammate;
+            int mainW = (!isBanning && st.isAdmin()) ? (bw - 56) : bw;
+            Button pickBtn = Button.builder(Component.literal(text), b -> {
+                if (isBanning) {
+                    send("VOTE_BAN", kName, "");
+                } else {
+                    send("SELECT_KIT", kName, "");
+                }
+            }).bounds(bx, by, mainW, 20).build();
+            pickBtn.active = isBanning ? (canVoteBan && !isBanned) : (!isBanned && !lockedByTeammate);
             this.addRenderableWidget(pickBtn);
 
-            if (st.isAdmin()) {
+            if (!isBanning && st.isAdmin()) {
                 // Opens the visual interactive 41-slot Kit Editor UI (inventory, armor, hotbar, name, team & description)
                 this.addRenderableWidget(Button.builder(Component.literal("§e✎"), b -> {
                     send("OPEN_KIT_EDITOR", kName, "");
@@ -450,7 +570,28 @@ public class MatchMenuScreen extends Screen {
             this.addRenderableWidget(downBtn);
         }
 
-        if (st.isAdmin()) {
+        if (isBanning && canVoteBan) {
+            int noBanY = top + PANEL_H - 30;
+            boolean votedNoBan = "".equals(st.myBanVote());
+            int noBanCnt = getBanVoteCount(st, "__NO_BAN__");
+            String noBanLbl = (votedNoBan ? "§a✔ " : "§7") + I18n.get("gui.breachable.btn.no_ban")
+                    + (noBanCnt > 0 ? " §e[" + noBanCnt + "]" : "");
+            this.addRenderableWidget(Button.builder(Component.literal(noBanLbl), b -> send("VOTE_BAN", "", ""))
+                    .bounds(left + 12, noBanY, 150, 20).build());
+        } else if (st.isAdmin()) {
+            // Random Kit button (rolls only valid, unbanned, unclaimed team kits!)
+            boolean showWMod = Wave8Config.WEAPON_MOD_ENABLED.get() && !st.myKit().isEmpty();
+            int rndX = showWMod ? (left + PANEL_W - 192) : (left + PANEL_W - 96);
+            this.addRenderableWidget(Button.builder(
+                    Component.literal("§d? " + I18n.get("gui.breachable.btn.random_kit")),
+                    b -> send("RANDOM_KIT", "", "")
+            ).bounds(rndX, y - 1, 74, 16).build());
+            if (showWMod) {
+                this.addRenderableWidget(Button.builder(
+                        Component.literal("§6⚙ " + I18n.get("gui.breachable.btn.weapon_mod")),
+                        b -> send("OPEN_WEAPON_MOD", st.myKit(), "")
+                ).bounds(left + PANEL_W - 114, y - 1, 102, 16).build());
+            }
             int saveY = top + PANEL_H - 32;
             createNameBox(left + 12, saveY + 1, 118, I18n.get("gui.breachable.hint.kit_name"));
 
@@ -468,6 +609,17 @@ public class MatchMenuScreen extends Screen {
                 String val = consumeDraftName();
                 send("OPEN_KIT_EDITOR", val, "");
             }).bounds(left + 282, saveY, 90, 20).build());
+        } else {
+            this.addRenderableWidget(Button.builder(
+                    Component.literal("§d? " + I18n.get("gui.breachable.btn.random_kit")),
+                    b -> send("RANDOM_KIT", "", "")
+            ).bounds(left + 12, top + PANEL_H - 29, 104, 20).build());
+            if (Wave8Config.WEAPON_MOD_ENABLED.get() && !st.myKit().isEmpty()) {
+                this.addRenderableWidget(Button.builder(
+                        Component.literal("§6⚙ " + I18n.get("gui.breachable.btn.weapon_mod")),
+                        b -> send("OPEN_WEAPON_MOD", st.myKit(), "")
+                ).bounds(left + PANEL_W - 116, top + PANEL_H - 29, 104, 20).build());
+            }
         }
     }
 
@@ -550,32 +702,66 @@ public class MatchMenuScreen extends Screen {
         int rowPitch = 22;
         int btnAreaW = scrollable ? (listW - 20) : listW;
 
-        int endIdx = Math.min(spawns.size(), spawnScrollRow + visibleRows);
-        for (int i = spawnScrollRow; i < endIdx; i++) {
-            final int idx = i;
-            int row = i - spawnScrollRow;
-            String spName = spawns.get(i);
-            boolean sameAsMyTeam = (viewingDef && st.myTeam().equals("DEF")) || (!viewingDef && !st.myTeam().equals("DEF"));
-            boolean selected = sameAsMyTeam && (st.mySpawnIndex() == i);
-            int by = listTop + row * rowPitch;
+        if (isDefSiteVotingView(st, viewTeam)) {
+            // R6 Defender Bomb Site Pair Voting!
+            List<String> pairs = st.sitePairSummaries();
+            int endIdx = Math.min(pairs.size(), spawnScrollRow + visibleRows);
+            for (int i = spawnScrollRow; i < endIdx; i++) {
+                int row = i - spawnScrollRow;
+                String[] parts = pairs.get(i).split("\\|");
+                String pName = parts.length > 0 ? parts[0] : "";
+                boolean hasA = parts.length > 1 && "1".equals(parts[1]);
+                boolean hasB = parts.length > 2 && "1".equals(parts[2]);
+                boolean playable = hasA || hasB;
+                boolean locked = st.lockedSitePairs().contains(pName);
+                boolean voted = pName.equalsIgnoreCase(st.mySiteVote());
+                boolean isActive = pName.equalsIgnoreCase(st.activeSitePair());
+                int votes = getSiteVoteCount(st, pName);
 
-            int mainW = st.isAdmin() ? (btnAreaW - 38) : btnAreaW;
-            String pinNum = (viewingDef ? "§b#" : "§6#") + (i + 1) + " ";
-            this.addRenderableWidget(Button.builder(
-                    Component.literal((selected ? "§a✔ " : "") + pinNum + "§f" + spName),
-                    b -> send("SELECT_SPAWN", String.valueOf(idx), "")
-            ).bounds(listX, by, mainW, 20).build());
+                int by = listTop + row * rowPitch;
+                String badge;
+                if (locked) badge = " §c[WON]";
+                else if (isActive) badge = " §a[ACTIVE]";
+                else if (!playable) badge = " §8[SETUP]";
+                else badge = votes > 0 ? (" §b(" + votes + ")") : "";
 
-            if (st.isAdmin()) {
-                String teamPrefix = viewingDef ? "DEF:" : "ATK:";
-                this.addRenderableWidget(Button.builder(Component.literal("§e✎"), b -> {
-                    String newName = consumeDraftName();
-                    send("RENAME_SPAWN", teamPrefix + idx, newName);
-                }).bounds(listX + mainW + 2, by, 17, 20).build());
+                String prefix = locked ? "§8🔒 " : (voted ? "§a✔ " : "§b◆ ");
+                String shortN = this.font.plainSubstrByWidth(pName, btnAreaW - 58);
+                Button pb = Button.builder(
+                        Component.literal(prefix + (locked ? "§8" : "§f") + shortN + badge),
+                        b -> send("VOTE_SITE_PAIR", pName, "")
+                ).bounds(listX, by, btnAreaW, 20).build();
+                pb.active = playable && !locked;
+                this.addRenderableWidget(pb);
+            }
+        } else {
+            int endIdx = Math.min(spawns.size(), spawnScrollRow + visibleRows);
+            for (int i = spawnScrollRow; i < endIdx; i++) {
+                final int idx = i;
+                int row = i - spawnScrollRow;
+                String spName = spawns.get(i);
+                boolean sameAsMyTeam = (viewingDef && st.myTeam().equals("DEF")) || (!viewingDef && !st.myTeam().equals("DEF"));
+                boolean selected = sameAsMyTeam && (st.mySpawnIndex() == i);
+                int by = listTop + row * rowPitch;
 
-                this.addRenderableWidget(Button.builder(Component.literal("§c✕"), b -> {
-                    send("DELETE_SPAWN", teamPrefix + idx, "");
-                }).bounds(listX + mainW + 20, by, 17, 20).build());
+                int mainW = st.isAdmin() ? (btnAreaW - 38) : btnAreaW;
+                String pinNum = (viewingDef ? "§b#" : "§6#") + (i + 1) + " ";
+                this.addRenderableWidget(Button.builder(
+                        Component.literal((selected ? "§a✔ " : "") + pinNum + "§f" + spName),
+                        b -> send("SELECT_SPAWN", String.valueOf(idx), "")
+                ).bounds(listX, by, mainW, 20).build());
+
+                if (st.isAdmin()) {
+                    String teamPrefix = viewingDef ? "DEF:" : "ATK:";
+                    this.addRenderableWidget(Button.builder(Component.literal("§e✎"), b -> {
+                        String newName = consumeDraftName();
+                        send("RENAME_SPAWN", teamPrefix + idx, newName);
+                    }).bounds(listX + mainW + 2, by, 17, 20).build());
+
+                    this.addRenderableWidget(Button.builder(Component.literal("§c✕"), b -> {
+                        send("DELETE_SPAWN", teamPrefix + idx, "");
+                    }).bounds(listX + mainW + 20, by, 17, 20).build());
+                }
             }
         }
 
@@ -615,6 +801,87 @@ public class MatchMenuScreen extends Screen {
         }
     }
 
+    private static int getBanVoteCount(MatchSyncPayload st, String key) {
+        String prefix = key + ":";
+        for (String entry : st.teamBanVotes()) {
+            if (entry.startsWith(prefix)) {
+                try { return Integer.parseInt(entry.substring(prefix.length())); } catch (NumberFormatException ignored) {}
+            }
+        }
+        return 0;
+    }
+
+    private void buildStatsTab(int y) {
+        if (CareerStatsClientState.getLatest() == null) {
+            send("REQUEST_STATS", statsSortMode, "");
+        }
+
+        // Top Sub-View Toggle: PLAYERS | OP: SELF | OP: GLOBAL + Refresh
+        String[] subKeys = {
+                "gui.breachable.stats.view_players",
+                "gui.breachable.stats.view_op_self",
+                "gui.breachable.stats.view_op_global"
+        };
+        int vx = left + 12;
+        int vy = y + 1;
+        for (int i = 0; i < subKeys.length; i++) {
+            final int viewIdx = i;
+            boolean active = (statsSubView == i);
+            String lbl = (active ? "§b▶ " : "§7") + I18n.get(subKeys[i]);
+            this.addRenderableWidget(Button.builder(Component.literal(lbl), b -> {
+                if (statsSubView != viewIdx) {
+                    statsSubView = viewIdx;
+                    statsScrollRow = 0;
+                    rebuildTabWidgets();
+                }
+            }).bounds(vx, vy, 110, 15).build());
+            vx += 113;
+        }
+        this.addRenderableWidget(Button.builder(Component.literal("§b↻"), b -> send("REQUEST_STATS", statsSortMode, ""))
+                .bounds(left + PANEL_W - 30, vy, 18, 15).build());
+
+        int btnY = y + 65;
+        int bx = left + 12;
+        if (statsSubView == 0) {
+            String[][] sorts = {
+                    {"POINTS", "gui.breachable.stats.sort_points"},
+                    {"KILLS", "gui.breachable.stats.sort_kills"},
+                    {"KD", "gui.breachable.stats.sort_kd"},
+                    {"WINS", "gui.breachable.stats.sort_wins"}
+            };
+            for (String[] s : sorts) {
+                final String mode = s[0];
+                boolean active = mode.equals(statsSortMode);
+                String lbl = (active ? "§b★ " : "§7") + I18n.get(s[1]);
+                this.addRenderableWidget(Button.builder(Component.literal(lbl), b -> {
+                    statsSortMode = mode;
+                    statsScrollRow = 0;
+                    send("REQUEST_STATS", mode, "");
+                    rebuildTabWidgets();
+                }).bounds(bx, btnY, 86, 15).build());
+                bx += 90;
+            }
+        } else {
+            String[][] opSorts = {
+                    {"PLAYED", "gui.breachable.stats.op_sort_played"},
+                    {"MOST_WON", "gui.breachable.stats.op_sort_most_won"},
+                    {"LEAST_WON", "gui.breachable.stats.op_sort_least_won"},
+                    {"KD", "gui.breachable.stats.sort_kd"}
+            };
+            for (String[] s : opSorts) {
+                final String mode = s[0];
+                boolean active = mode.equals(opStatsSortMode);
+                String lbl = (active ? "§6★ " : "§7") + I18n.get(s[1]);
+                this.addRenderableWidget(Button.builder(Component.literal(lbl), b -> {
+                    opStatsSortMode = mode;
+                    statsScrollRow = 0;
+                    rebuildTabWidgets();
+                }).bounds(bx, btnY, 86, 15).build());
+                bx += 90;
+            }
+        }
+    }
+
     private void buildAdminTab(MatchSyncPayload st, int y) {
         createNameBox(left + 12, y + 14, 184, I18n.get("gui.breachable.hint.admin_name"));
 
@@ -633,19 +900,41 @@ public class MatchMenuScreen extends Screen {
 
         int row2 = y + 37;
         this.addRenderableWidget(Button.builder(
-                Component.translatable(st.hasLobby() ? "gui.breachable.btn.lobby_set" : "gui.breachable.btn.lobby_add"),
+                Component.translatable(st.hasLobby() ? "gui.breachable.btn.lobby_set_short" : "gui.breachable.btn.lobby_add_short"),
                 b -> send("SET_LOBBY", "", "")
-        ).bounds(left + 12, row2, 116, 19).build());
+        ).bounds(left + 12, row2, 78, 19).build());
 
+        String shortGameMode = "ELIMINATION".equals(st.gameMode()) ? "ELIM" : st.gameMode();
         this.addRenderableWidget(Button.builder(
-                Component.translatable("gui.breachable.btn.mode", st.gameMode()),
+                Component.translatable("gui.breachable.btn.mode", shortGameMode),
                 b -> send("TOGGLE_MODE", "", "")
-        ).bounds(left + 134, row2, 116, 19).build());
+        ).bounds(left + 94, row2, 86, 19).build());
+
+        boolean globalOverridden = !"ARENA".equalsIgnoreCase(st.globalSiteOverride());
+        boolean usingPairs = st.effectiveUseSitePairs();
+        String siteModeBtnText;
+        if (globalOverridden) {
+            siteModeBtnText = (usingPairs ? "§bPAIRS" : "§eLEGACY") + " §6[CFG]";
+        } else {
+            siteModeBtnText = usingPairs
+                    ? I18n.get("gui.breachable.btn.site_mode_pairs")
+                    : I18n.get("gui.breachable.btn.site_mode_legacy");
+        }
+        this.addRenderableWidget(Button.builder(
+                Component.literal(siteModeBtnText),
+                b -> {
+                    if (!globalOverridden) {
+                        adminSubMode = usingPairs ? 1 : 0;
+                        sitePage = 0;
+                    }
+                    send("TOGGLE_SITE_MODE", "", "");
+                }
+        ).bounds(left + 184, row2, 116, 19).build());
 
         this.addRenderableWidget(Button.builder(
-                Component.translatable("gui.breachable.btn.delete_arena"),
+                Component.translatable("gui.breachable.btn.delete_arena_short"),
                 b -> send("DELETE_ARENA", st.selectedArena(), "")
-        ).bounds(left + 256, row2, 116, 19).build());
+        ).bounds(left + 304, row2, 68, 19).build());
 
         int row3 = y + 60;
         this.addRenderableWidget(Button.builder(
@@ -665,49 +954,171 @@ public class MatchMenuScreen extends Screen {
                 .bounds(left + 344, row3, 28, 19).build());
 
         int row4 = y + 83;
+        // 3-way Editor switcher: Site Pairs | Legacy Sites | Default Cams (★ marks active arena site mode)
+        String pairsStar = st.effectiveUseSitePairs() ? "§a★" : "";
+        String legacyStar = !st.effectiveUseSitePairs() ? "§a★" : "";
         this.addRenderableWidget(Button.builder(
-                Component.translatable("gui.breachable.btn.add_site_a"),
-                b -> send("ADD_SITE", "A", "")
-        ).bounds(left + 12, row4, 108, 19).build());
-
-        this.addRenderableWidget(Button.builder(
-                Component.translatable("gui.breachable.btn.add_site_b"),
-                b -> send("ADD_SITE", "B", "")
-        ).bounds(left + 124, row4, 108, 19).build());
+                Component.literal((adminSubMode == 0 ? "§b▶" : "§7") + pairsStar + "Pairs(" + st.sitePairSummaries().size() + ")"),
+                b -> { adminSubMode = 0; sitePage = 0; rebuildTabWidgets(); }
+        ).bounds(left + 12, row4, 82, 19).build());
 
         this.addRenderableWidget(Button.builder(
-                Component.translatable("gui.breachable.btn.add_site_name"),
-                b -> send("ADD_SITE", consumeDraftName(), "")
-        ).bounds(left + 236, row4, 104, 19).build());
+                Component.literal((adminSubMode == 1 ? "§e▶" : "§7") + legacyStar + "Sites(" + st.siteSummary().size() + ")"),
+                b -> { adminSubMode = 1; sitePage = 0; rebuildTabWidgets(); }
+        ).bounds(left + 97, row4, 78, 19).build());
 
-        this.addRenderableWidget(Button.builder(Component.literal("§cCLR"), b -> send("CLEAR_SITES", "", ""))
-                .bounds(left + 344, row4, 28, 19).build());
+        this.addRenderableWidget(Button.builder(
+                Component.literal(adminSubMode == 2 ? "§3▶ Cams (" + st.defaultCamNames().size() + ")" : "§7Cams (" + st.defaultCamNames().size() + ")"),
+                b -> { adminSubMode = 2; sitePage = 0; rebuildTabWidgets(); }
+        ).bounds(left + 178, row4, 78, 19).build());
 
-        // Interactive individual Site delete chips (3x2 grid, paged if > 6 sites)
-        List<String> sites = st.siteSummary();
-        int maxPage = Math.max(0, (sites.size() - 1) / 6);
-        sitePage = Math.max(0, Math.min(sitePage, maxPage));
-        int startIdx = sitePage * 6;
-        int endIdx = Math.min(sites.size(), startIdx + 6);
-
-        int chipTop = y + 119;
-        int chipW = 117;
-        int chipGap = 5;
-        for (int i = startIdx; i < endIdx; i++) {
-            final int siteIdx = i;
-            int rel = i - startIdx;
-            int col = rel % 3;
-            int row = rel / 3;
-            int cx = left + 12 + col * (chipW + chipGap);
-            int cy = chipTop + row * 21;
-
-            String shortName = extractSiteName(sites.get(i));
-            String trimmed = this.font.plainSubstrByWidth(shortName, chipW - 26);
+        if (adminSubMode == 0) {
             this.addRenderableWidget(Button.builder(
-                    Component.literal("§e" + trimmed + " §c✕"),
-                    b -> send("DELETE_SITE", String.valueOf(siteIdx), "")
-            ).bounds(cx, cy, chipW, 18).build());
+                    Component.translatable("gui.breachable.btn.add_site_pair"),
+                    b -> {
+                        String pName = consumeDraftName();
+                        if (!pName.isEmpty()) selectedAdminSitePair = ArenaData.sanitizeId(pName);
+                        send("CREATE_SITE_PAIR", pName, "");
+                    }
+            ).bounds(left + 260, row4, 112, 19).build());
+
+            List<String> pairs = st.sitePairSummaries();
+            // Auto-select first pair if selection is empty/missing
+            boolean selValid = false;
+            for (String raw : pairs) {
+                String pn = raw.split("\\|")[0];
+                if (pn.equalsIgnoreCase(selectedAdminSitePair)) {
+                    selectedAdminSitePair = pn;
+                    selValid = true;
+                    break;
+                }
+            }
+            if (!selValid) {
+                selectedAdminSitePair = pairs.isEmpty() ? "" : pairs.get(0).split("\\|")[0];
+            }
+
+            // Pair selector chips (top row of 3, paged)
+            int maxPage = Math.max(0, (pairs.size() - 1) / 3);
+            sitePage = Math.max(0, Math.min(sitePage, maxPage));
+            int startIdx = sitePage * 3;
+            int endIdx = Math.min(pairs.size(), startIdx + 3);
+            int chipTop = y + 119;
+            int chipW = 117;
+            int chipGap = 5;
+            for (int i = startIdx; i < endIdx; i++) {
+                String[] parts = pairs.get(i).split("\\|");
+                String pn = parts[0];
+                boolean hasA = parts.length > 1 && "1".equals(parts[1]);
+                boolean hasB = parts.length > 2 && "1".equals(parts[2]);
+                String spCnt = parts.length > 3 ? parts[3] : "0";
+                boolean sel = pn.equalsIgnoreCase(selectedAdminSitePair);
+                int col = i - startIdx;
+                int cx = left + 12 + col * (chipW + chipGap);
+                String status = (hasA ? "§aA" : "§8A") + (hasB ? "§aB" : "§8B") + " §7S" + spCnt;
+                String trimmed = this.font.plainSubstrByWidth(pn, chipW - 44);
+                this.addRenderableWidget(Button.builder(
+                        Component.literal((sel ? "§b▶" : "§f") + trimmed + " " + status),
+                        b -> { selectedAdminSitePair = pn; rebuildTabWidgets(); }
+                ).bounds(cx, chipTop, chipW, 18).build());
+            }
+
+            // Action bar for the selected Site Pair: Set A | Set B | +DEF Spawn | Delete Pair
+            if (!selectedAdminSitePair.isEmpty()) {
+                int actY = chipTop + 22;
+                final String targetPair = selectedAdminSitePair;
+                this.addRenderableWidget(Button.builder(
+                        Component.translatable("gui.breachable.btn.pair_set_a"),
+                        b -> send("SET_PAIR_SITE_A", targetPair, "")
+                ).bounds(left + 12, actY, 82, 18).build());
+
+                this.addRenderableWidget(Button.builder(
+                        Component.translatable("gui.breachable.btn.pair_set_b"),
+                        b -> send("SET_PAIR_SITE_B", targetPair, "")
+                ).bounds(left + 98, actY, 82, 18).build());
+
+                this.addRenderableWidget(Button.builder(
+                        Component.translatable("gui.breachable.btn.pair_add_spawn"),
+                        b -> send("ADD_PAIR_SPAWN", targetPair, "")
+                ).bounds(left + 184, actY, 108, 18).build());
+
+                this.addRenderableWidget(Button.builder(
+                        Component.translatable("gui.breachable.btn.pair_delete"),
+                        b -> {
+                            send("DELETE_SITE_PAIR", targetPair, "");
+                            selectedAdminSitePair = "";
+                        }
+                ).bounds(left + 296, actY, 76, 18).build());
+            }
+        } else if (adminSubMode == 2) {
+            this.addRenderableWidget(Button.builder(
+                    Component.translatable("gui.breachable.btn.add_default_cam"),
+                    b -> send("ADD_DEFAULT_CAM", consumeDraftName(), "")
+            ).bounds(left + 260, row4, 82, 19).build());
+
+            this.addRenderableWidget(Button.builder(Component.literal("§cCLR"), b -> send("CLEAR_DEFAULT_CAMS", "", ""))
+                    .bounds(left + 344, row4, 28, 19).build());
+
+            List<String> cams = st.defaultCamNames();
+            int maxPage = Math.max(0, (cams.size() - 1) / 6);
+            sitePage = Math.max(0, Math.min(sitePage, maxPage));
+            int startIdx = sitePage * 6;
+            int endIdx = Math.min(cams.size(), startIdx + 6);
+            int chipTop = y + 119;
+            int chipW = 117;
+            int chipGap = 5;
+            for (int i = startIdx; i < endIdx; i++) {
+                final int camIdx = i;
+                int rel = i - startIdx;
+                int col = rel % 3;
+                int row = rel / 3;
+                int cx = left + 12 + col * (chipW + chipGap);
+                int cy = chipTop + row * 21;
+                String shortName = extractSiteName(cams.get(i));
+                String trimmed = this.font.plainSubstrByWidth(shortName, chipW - 26);
+                this.addRenderableWidget(Button.builder(
+                        Component.literal("§3📷 " + trimmed + " §c✕"),
+                        b -> send("DELETE_DEFAULT_CAM", String.valueOf(camIdx), "")
+                ).bounds(cx, cy, chipW, 18).build());
+            }
+        } else {
+            this.addRenderableWidget(Button.builder(
+                    Component.translatable("gui.breachable.btn.add_site_name"),
+                    b -> send("ADD_SITE", consumeDraftName(), "")
+            ).bounds(left + 260, row4, 82, 19).build());
+
+            this.addRenderableWidget(Button.builder(Component.literal("§cCLR"), b -> send("CLEAR_SITES", "", ""))
+                    .bounds(left + 344, row4, 28, 19).build());
+
+            List<String> sites = st.siteSummary();
+            int maxPage = Math.max(0, (sites.size() - 1) / 6);
+            sitePage = Math.max(0, Math.min(sitePage, maxPage));
+            int startIdx = sitePage * 6;
+            int endIdx = Math.min(sites.size(), startIdx + 6);
+
+            int chipTop = y + 119;
+            int chipW = 117;
+            int chipGap = 5;
+            for (int i = startIdx; i < endIdx; i++) {
+                final int siteIdx = i;
+                int rel = i - startIdx;
+                int col = rel % 3;
+                int row = rel / 3;
+                int cx = left + 12 + col * (chipW + chipGap);
+                int cy = chipTop + row * 21;
+
+                String shortName = extractSiteName(sites.get(i));
+                String trimmed = this.font.plainSubstrByWidth(shortName, chipW - 26);
+                this.addRenderableWidget(Button.builder(
+                        Component.literal("§e" + trimmed + " §c✕"),
+                        b -> send("DELETE_SITE", String.valueOf(siteIdx), "")
+                ).bounds(cx, cy, chipW, 18).build());
+            }
         }
+        int maxPage = switch (adminSubMode) {
+            case 0 -> Math.max(0, (st.sitePairSummaries().size() - 1) / 3);
+            case 2 -> Math.max(0, (st.defaultCamNames().size() - 1) / 6);
+            default -> Math.max(0, (st.siteSummary().size() - 1) / 6);
+        };
 
         if (maxPage > 0) {
             int navY = y + 104;
@@ -760,10 +1171,16 @@ public class MatchMenuScreen extends Screen {
         MatchSyncPayload st = MatchClientState.getLatest();
         String arenaLbl = (st == null || st.selectedArena().isEmpty()) ? I18n.get("gui.breachable.no_arena") : st.selectedArena();
         String phaseLbl = st == null ? "LOADING" : st.phase();
-        if (st != null && st.phase().equals("CHOOSING")) {
+        if (st != null && (st.phase().equals("CHOOSING") || st.phase().equals("BANNING") || st.phase().equals("MAP_SELECT"))) {
             int elapsed = (int) Math.max(0L, (System.currentTimeMillis() - MatchClientState.getLastUpdateMs()) / 1000L);
             int liveSecs = Math.max(0, st.timeLeftSeconds() - elapsed);
-            phaseLbl = "§e" + I18n.get("gui.breachable.phase.choosing", liveSecs);
+            if (st.phase().equals("MAP_SELECT")) {
+                phaseLbl = "§e" + I18n.get("gui.breachable.phase.map_select", liveSecs);
+            } else if (st.phase().equals("BANNING")) {
+                phaseLbl = "§c" + I18n.get("gui.breachable.phase.banning", liveSecs);
+            } else {
+                phaseLbl = "§e" + I18n.get("gui.breachable.phase.choosing", liveSecs);
+            }
         }
         gg.drawString(this.font, "§bBREACHABLE §7| §f" + arenaLbl + " §7[" + phaseLbl + "§7]", left + 10, top + 8, 0xFFFFFF);
 
@@ -793,9 +1210,27 @@ public class MatchMenuScreen extends Screen {
                 gg.fill(left + 218, botRowY, left + 352, botRowY + 17, 0xCC0D141D);
                 gg.drawCenteredString(this.font, I18n.get("gui.breachable.bots.def_count", st.defBotCount()), left + 285, botRowY + 4, 0x55DDFF);
             }
+        } else if (activeTab == 1 && st.phase().equals("MAP_SELECT")) {
+            boolean isBan = "BAN".equalsIgnoreCase(st.mapSelectMode());
+            gg.drawCenteredString(this.font,
+                    Component.translatable(isBan ? "gui.breachable.map_select.header_ban" : "gui.breachable.map_select.header_vote"),
+                    left + PANEL_W / 2, y + 12, isBan ? 0xFF7766 : 0x66EEFF);
+            gg.drawCenteredString(this.font,
+                    Component.translatable(isBan ? "gui.breachable.map_select.sub_ban" : "gui.breachable.map_select.sub_vote"),
+                    left + PANEL_W / 2, y + 26, 0xAAAAAA);
+            String myVoteLbl = st.myMapVote().isEmpty() ? "§7—" : ((isBan ? "§c" : "§a") + st.myMapVote());
+            gg.drawCenteredString(this.font, I18n.get("gui.breachable.map_select.your_vote", myVoteLbl),
+                    left + PANEL_W / 2, y + 114, 0xFFFFFF);
         } else if (activeTab == 1) {
-            String headerKey = st.uniqueKitsPerTeam() ? "gui.breachable.kits.header_unique" : "gui.breachable.kits.header";
-            gg.drawString(this.font, I18n.get(headerKey), left + 12, y + 4, 0xCCCCCC);
+            boolean isBanning = st.phase().equals("BANNING");
+            String headerText;
+            if (isBanning) {
+                headerText = I18n.get("gui.breachable.bans.header");
+            } else {
+                String headerKey = st.uniqueKitsPerTeam() ? "gui.breachable.kits.header_unique" : "gui.breachable.kits.header";
+                headerText = I18n.get(headerKey);
+            }
+            gg.drawString(this.font, headerText, left + 12, y + 4, isBanning ? 0xFF7777 : 0xCCCCCC);
             if (st.kitNames().isEmpty()) {
                 gg.drawCenteredString(this.font, Component.translatable("gui.breachable.kits.empty"), left + PANEL_W / 2, y + 72, 0x999999);
             } else {
@@ -813,7 +1248,12 @@ public class MatchMenuScreen extends Screen {
                     gg.drawString(this.font, rangeTxt, left + PANEL_W - 10 - this.font.width(rangeTxt), listTop + listH + 4, 0x99AABB);
                 }
             }
-            if (st.isAdmin()) {
+            if (isBanning) {
+                String myVoteLabel = "__NONE__".equals(st.myBanVote())
+                        ? "§7—"
+                        : ("".equals(st.myBanVote()) ? "§a" + I18n.get("gui.breachable.btn.no_ban") : "§c" + st.myBanVote());
+                gg.drawString(this.font, I18n.get("gui.breachable.bans.your_vote", myVoteLabel), left + 170, top + PANEL_H - 24, 0xFFFFFF);
+            } else if (st.isAdmin()) {
                 gg.drawString(this.font, I18n.get("gui.breachable.kits.name_label"), left + 12, top + PANEL_H - 44, 0x99BBCC);
             } else {
                 renderSelectedKitDescriptionBar(gg, st);
@@ -821,13 +1261,18 @@ public class MatchMenuScreen extends Screen {
             renderHoveredKitTooltip(gg, st, y, mouseX, mouseY);
         } else if (activeTab == 2) {
             String viewTeam = resolvedSpawnViewTeam(st);
-            String teamText = I18n.get(viewTeam.equals("DEF") ? "gui.breachable.spawns.def_label" : "gui.breachable.spawns.atk_label");
+            boolean defSiteVoting = isDefSiteVotingView(st, viewTeam);
+            String teamText = defSiteVoting
+                    ? I18n.get("gui.breachable.spawns.def_site_vote")
+                    : I18n.get(viewTeam.equals("DEF") ? "gui.breachable.spawns.def_label" : "gui.breachable.spawns.atk_label");
             int listX = left + MAP_REL_X + MAP_SIZE + 8;
             gg.drawString(this.font, teamText, listX, y + 4, 0xFFFFFF);
 
-            List<String> spawns = viewTeam.equals("DEF") ? st.defSpawnNames() : st.atkSpawnNames();
-            if (spawns.isEmpty()) {
-                gg.drawString(this.font, I18n.get("gui.breachable.spawns.empty_short"), listX, y + 26, 0x999999);
+            if (!defSiteVoting) {
+                List<String> spawns = viewTeam.equals("DEF") ? st.defSpawnNames() : st.atkSpawnNames();
+                if (spawns.isEmpty()) {
+                    gg.drawString(this.font, I18n.get("gui.breachable.spawns.empty_short"), listX, y + 26, 0x999999);
+                }
             }
 
             // Interactive top-down tactical arena map on the left
@@ -849,16 +1294,211 @@ public class MatchMenuScreen extends Screen {
                 gg.drawString(this.font, I18n.get("gui.breachable.spawns.name_label"), left + 12, top + PANEL_H - 44, 0x99BBCC);
             }
         } else if (activeTab == 3) {
+            renderStatsTab(gg, y);
+        } else if (activeTab == 4) {
             gg.drawString(this.font, I18n.get("gui.breachable.admin.active_arena", arenaLbl, st.arenaNames().size()), left + 12, y + 2, 0xFFFFFF);
-            List<String> sites = st.siteSummary();
-            gg.drawString(this.font, I18n.get("gui.breachable.admin.sites_header", sites.size()), left + 12, y + 107, 0xCCCCCC);
-            if (sites.isEmpty()) {
-                gg.drawString(this.font, I18n.get("gui.breachable.none"), left + 12, y + 122, 0x888888);
-                gg.drawString(this.font, I18n.get("gui.breachable.admin.tip"), left + 12, y + 138, 0x88CCDD);
+            if (adminSubMode == 0) {
+                int pCount = st.sitePairSummaries().size();
+                String hdr = selectedAdminSitePair.isEmpty()
+                        ? I18n.get("gui.breachable.admin.pairs_header", pCount)
+                        : I18n.get("gui.breachable.admin.pairs_selected", selectedAdminSitePair, pCount);
+                gg.drawString(this.font, hdr, left + 12, y + 107, 0x88DDFF);
+                if (pCount == 0) {
+                    gg.drawString(this.font, I18n.get("gui.breachable.admin.pairs_empty"), left + 12, y + 124, 0x8899AA);
+                }
+            } else if (adminSubMode == 2) {
+                List<String> cams = st.defaultCamNames();
+                gg.drawString(this.font, I18n.get("gui.breachable.admin.cams_header", cams.size()), left + 12, y + 107, 0x66EEFF);
+                if (cams.isEmpty()) {
+                    gg.drawString(this.font, I18n.get("gui.breachable.admin.cams_empty"), left + 12, y + 124, 0x8899AA);
+                }
             } else {
-                renderHoveredSiteTooltip(gg, sites, y, mouseX, mouseY);
+                List<String> sites = st.siteSummary();
+                gg.drawString(this.font, I18n.get("gui.breachable.admin.sites_header", sites.size()), left + 12, y + 107, 0xCCCCCC);
+                if (sites.isEmpty()) {
+                    gg.drawString(this.font, I18n.get("gui.breachable.none"), left + 12, y + 122, 0x888888);
+                    gg.drawString(this.font, I18n.get("gui.breachable.admin.tip"), left + 12, y + 138, 0x88CCDD);
+                } else {
+                    renderHoveredSiteTooltip(gg, sites, y, mouseX, mouseY);
+                }
             }
         }
+    }
+
+    private List<CareerStatsPayload.OperatorRow> getSortedOperatorRows(CareerStatsPayload cp) {
+        List<CareerStatsPayload.OperatorRow> src = (statsSubView == 1) ? cp.selfOperators() : cp.globalOperators();
+        List<CareerStatsPayload.OperatorRow> sorted = new ArrayList<>(src);
+        switch (opStatsSortMode) {
+            case "MOST_WON" -> sorted.sort(java.util.Comparator
+                    .comparingDouble(CareerStatsPayload.OperatorRow::winRate).reversed()
+                    .thenComparing(java.util.Comparator.comparingInt(CareerStatsPayload.OperatorRow::roundsWon).reversed())
+                    .thenComparing(java.util.Comparator.comparingInt(CareerStatsPayload.OperatorRow::roundsPlayed).reversed()));
+            case "LEAST_WON" -> sorted.sort(java.util.Comparator
+                    .comparingDouble(CareerStatsPayload.OperatorRow::winRate)
+                    .thenComparing(java.util.Comparator.comparingInt(CareerStatsPayload.OperatorRow::roundsWon))
+                    .thenComparing(java.util.Comparator.comparingInt(CareerStatsPayload.OperatorRow::roundsPlayed).reversed()));
+            case "KD" -> sorted.sort(java.util.Comparator
+                    .comparingDouble(CareerStatsPayload.OperatorRow::kdRatio).reversed()
+                    .thenComparing(java.util.Comparator.comparingInt(CareerStatsPayload.OperatorRow::kills).reversed()));
+            default -> sorted.sort(java.util.Comparator
+                    .comparingInt(CareerStatsPayload.OperatorRow::roundsPlayed).reversed()
+                    .thenComparing(java.util.Comparator.comparingDouble(CareerStatsPayload.OperatorRow::winRate).reversed()));
+        }
+        return sorted;
+    }
+
+    private void renderStatsTab(GuiGraphics gg, int y) {
+        CareerStatsPayload cp = CareerStatsClientState.getLatest();
+        if (cp == null) {
+            gg.drawCenteredString(this.font, I18n.get("gui.breachable.stats.loading"), left + PANEL_W / 2, y + 86, 0x88AABB);
+            return;
+        }
+
+        int cardX0 = left + 12;
+        int cardX1 = left + PANEL_W - 12;
+        int cardY0 = y + 19;
+        int cardY1 = y + 61;
+
+        if (statsSubView == 0) {
+            // Personal Lifetime Round Stats card
+            CareerStatsPayload.PlayerRow me = cp.selfRow();
+            gg.fill(cardX0 - 1, cardY0 - 1, cardX1 + 1, cardY1 + 1, 0x8833CCEE);
+            gg.fill(cardX0, cardY0, cardX1, cardY1, 0xDD0B121B);
+
+            gg.drawString(this.font, I18n.get("gui.breachable.stats.your_profile", me.name()), cardX0 + 6, cardY0 + 3, 0xFFFFFF);
+            double winPct = me.roundsPlayed() > 0 ? (me.roundsWon() * 100.0 / me.roundsPlayed()) : 0.0;
+            String line1 = "§ePTS: §f" + me.points()
+                    + "   §aK/D/A: §f" + me.kills() + "§7/§c" + me.deaths() + "§7/§e" + me.assists()
+                    + "   §bK/D: §f" + String.format("%.2f", me.kdRatio())
+                    + "   §eMVP: §f" + me.mvps();
+            String line2 = "§6" + I18n.get("gui.breachable.stats.rounds_short") + ": §f" + me.roundsWon() + "/" + me.roundsPlayed()
+                    + " §7(" + String.format("%.0f%%", winPct) + ")"
+                    + "   §d" + I18n.get("gui.breachable.stats.matches_short") + ": §f" + me.matchesWon() + "/" + me.matchesPlayed()
+                    + "   §7P/D: §f" + me.plants() + "/" + me.defuses();
+            gg.drawString(this.font, line1, cardX0 + 6, cardY0 + 16, 0xEEEEEE);
+            gg.drawString(this.font, line2, cardX0 + 6, cardY0 + 29, 0xCCCCCC);
+
+            int tableTop = y + 84;
+            gg.fill(cardX0, tableTop, cardX1, tableTop + 13, 0xFF182536);
+            gg.drawString(this.font, "§7#", cardX0 + 4, tableTop + 3, 0xAAAAAA);
+            gg.drawString(this.font, "§7" + I18n.get("hud.breachable.summary.col_player"), cardX0 + 24, tableTop + 3, 0xAAAAAA);
+            gg.drawString(this.font, "§ePTS", cardX0 + 148, tableTop + 3, 0xFFDD66);
+            gg.drawString(this.font, "§aK/D/A", cardX0 + 194, tableTop + 3, 0x66EE88);
+            gg.drawString(this.font, "§bK/D", cardX0 + 252, tableTop + 3, 0x55DDFF);
+            gg.drawString(this.font, "§6WINS", cardX0 + 292, tableTop + 3, 0xFFBB44);
+            gg.drawString(this.font, "§eMVP", cardX0 + 332, tableTop + 3, 0xFFEE66);
+
+            List<CareerStatsPayload.PlayerRow> rows = cp.leaderboard();
+            if (rows.isEmpty()) {
+                gg.drawCenteredString(this.font, I18n.get("gui.breachable.stats.empty"), left + PANEL_W / 2, tableTop + 36, 0x888888);
+                return;
+            }
+
+            int visible = 8;
+            int maxScroll = Math.max(0, rows.size() - visible);
+            statsScrollRow = Math.max(0, Math.min(statsScrollRow, maxScroll));
+            int endIdx = Math.min(rows.size(), statsScrollRow + visible);
+
+            int ry = tableTop + 15;
+            for (int i = statsScrollRow; i < endIdx; i++) {
+                CareerStatsPayload.PlayerRow r = rows.get(i);
+                boolean isSelf = r.name().equalsIgnoreCase(me.name());
+                int rowBg = isSelf ? 0xAA163348 : ((i % 2 == 0) ? 0xAA0C131C : 0xAA101925);
+                gg.fill(cardX0, ry, cardX1, ry + 12, rowBg);
+
+                String rankCol = (i == 0) ? "§e" : (i == 1 ? "§f" : (i == 2 ? "§6" : "§7"));
+                gg.drawString(this.font, rankCol + "#" + (i + 1), cardX0 + 4, ry + 2, 0xFFFFFF);
+                String pName = this.font.plainSubstrByWidth(r.name(), 116);
+                gg.drawString(this.font, (isSelf ? "§b" : "§f") + pName, cardX0 + 24, ry + 2, 0xFFFFFF);
+                gg.drawString(this.font, "§e" + r.points(), cardX0 + 148, ry + 2, 0xFFEE66);
+                gg.drawString(this.font, "§a" + r.kills() + "§7/§c" + r.deaths() + "§7/§e" + r.assists(), cardX0 + 194, ry + 2, 0xFFFFFF);
+                gg.drawString(this.font, "§b" + String.format("%.2f", r.kdRatio()), cardX0 + 252, ry + 2, 0x55DDFF);
+                gg.drawString(this.font, "§6" + r.roundsWon() + "§7/" + r.roundsPlayed(), cardX0 + 292, ry + 2, 0xFFBB44);
+                gg.drawString(this.font, "§e" + r.mvps(), cardX0 + 332, ry + 2, 0xFFEE66);
+                ry += 13;
+            }
+            return;
+        }
+
+        // Operator Stats Screen (Self OR Global): Highlights card + Sortable Operator Table!
+        List<CareerStatsPayload.OperatorRow> opRows = getSortedOperatorRows(cp);
+        gg.fill(cardX0 - 1, cardY0 - 1, cardX1 + 1, cardY1 + 1, 0x88FFAA33);
+        gg.fill(cardX0, cardY0, cardX1, cardY1, 0xDD0E131B);
+
+        String scopeHdr = I18n.get(statsSubView == 1
+                ? "gui.breachable.stats.op_header_self"
+                : "gui.breachable.stats.op_header_global");
+        gg.drawString(this.font, scopeHdr, cardX0 + 6, cardY0 + 3, 0xFFDD66);
+
+        if (!opRows.isEmpty()) {
+            CareerStatsPayload.OperatorRow mostPlayed = opRows.stream()
+                    .max(java.util.Comparator.comparingInt(CareerStatsPayload.OperatorRow::roundsPlayed))
+                    .orElse(opRows.get(0));
+            CareerStatsPayload.OperatorRow mostWon = opRows.stream()
+                    .max(java.util.Comparator.comparingDouble(CareerStatsPayload.OperatorRow::winRate)
+                            .thenComparingInt(CareerStatsPayload.OperatorRow::roundsWon))
+                    .orElse(opRows.get(0));
+            CareerStatsPayload.OperatorRow leastWon = opRows.stream()
+                    .min(java.util.Comparator.comparingDouble(CareerStatsPayload.OperatorRow::winRate)
+                            .thenComparingInt(CareerStatsPayload.OperatorRow::roundsWon))
+                    .orElse(opRows.get(0));
+            CareerStatsPayload.OperatorRow bestKd = opRows.stream()
+                    .max(java.util.Comparator.comparingDouble(CareerStatsPayload.OperatorRow::kdRatio)
+                            .thenComparingInt(CareerStatsPayload.OperatorRow::kills))
+                    .orElse(opRows.get(0));
+
+            String hl1 = I18n.get("gui.breachable.stats.op_most_played", shortOp(mostPlayed.kitName()), mostPlayed.roundsPlayed())
+                    + "   " + I18n.get("gui.breachable.stats.op_best_kd", shortOp(bestKd.kitName()), String.format("%.2f", bestKd.kdRatio()));
+            String hl2 = I18n.get("gui.breachable.stats.op_most_won", shortOp(mostWon.kitName()), String.format("%.0f%%", mostWon.winRate()))
+                    + "   " + I18n.get("gui.breachable.stats.op_least_won", shortOp(leastWon.kitName()), String.format("%.0f%%", leastWon.winRate()));
+            gg.drawString(this.font, hl1, cardX0 + 6, cardY0 + 16, 0xEEEEEE);
+            gg.drawString(this.font, hl2, cardX0 + 6, cardY0 + 29, 0xCCCCCC);
+        } else {
+            gg.drawString(this.font, I18n.get("gui.breachable.stats.op_empty"), cardX0 + 6, cardY0 + 20, 0x888888);
+        }
+
+        int tableTop = y + 84;
+        gg.fill(cardX0, tableTop, cardX1, tableTop + 13, 0xFF1A2230);
+        gg.drawString(this.font, "§7#", cardX0 + 4, tableTop + 3, 0xAAAAAA);
+        gg.drawString(this.font, "§7" + I18n.get("gui.breachable.stats.col_operator"), cardX0 + 24, tableTop + 3, 0xAAAAAA);
+        gg.drawString(this.font, "§e" + I18n.get("gui.breachable.stats.col_played"), cardX0 + 134, tableTop + 3, 0xFFDD66);
+        gg.drawString(this.font, "§6WIN%", cardX0 + 178, tableTop + 3, 0xFFBB44);
+        gg.drawString(this.font, "§bK/D", cardX0 + 236, tableTop + 3, 0x55DDFF);
+        gg.drawString(this.font, "§aK/D/A", cardX0 + 276, tableTop + 3, 0x66EE88);
+        gg.drawString(this.font, "§7DMG", cardX0 + 332, tableTop + 3, 0xCCCCCC);
+
+        if (opRows.isEmpty()) {
+            gg.drawCenteredString(this.font, I18n.get("gui.breachable.stats.op_empty"), left + PANEL_W / 2, tableTop + 36, 0x888888);
+            return;
+        }
+
+        int visible = 8;
+        int maxScroll = Math.max(0, opRows.size() - visible);
+        statsScrollRow = Math.max(0, Math.min(statsScrollRow, maxScroll));
+        int endIdx = Math.min(opRows.size(), statsScrollRow + visible);
+
+        int ry = tableTop + 15;
+        for (int i = statsScrollRow; i < endIdx; i++) {
+            CareerStatsPayload.OperatorRow r = opRows.get(i);
+            int rowBg = (i % 2 == 0) ? 0xAA0C131C : 0xAA101925;
+            gg.fill(cardX0, ry, cardX1, ry + 12, rowBg);
+
+            String rankCol = (i == 0) ? "§e" : (i == 1 ? "§f" : (i == 2 ? "§6" : "§7"));
+            gg.drawString(this.font, rankCol + "#" + (i + 1), cardX0 + 4, ry + 2, 0xFFFFFF);
+            String kName = this.font.plainSubstrByWidth(r.kitName(), 104);
+            gg.drawString(this.font, "§f" + kName, cardX0 + 24, ry + 2, 0xFFFFFF);
+            gg.drawString(this.font, "§e" + r.roundsPlayed(), cardX0 + 138, ry + 2, 0xFFEE66);
+            String winCol = r.winRate() >= 55.0 ? "§a" : (r.winRate() <= 40.0 ? "§c" : "§6");
+            gg.drawString(this.font, winCol + String.format("%.0f%%", r.winRate()) + " §8(" + r.roundsWon() + ")", cardX0 + 178, ry + 2, 0xFFFFFF);
+            gg.drawString(this.font, "§b" + String.format("%.2f", r.kdRatio()), cardX0 + 236, ry + 2, 0x55DDFF);
+            gg.drawString(this.font, "§a" + r.kills() + "§7/§c" + r.deaths() + "§7/§e" + r.assists(), cardX0 + 276, ry + 2, 0xFFFFFF);
+            gg.drawString(this.font, "§7" + r.damage(), cardX0 + 332, ry + 2, 0xCCCCCC);
+            ry += 13;
+        }
+    }
+
+    private String shortOp(String s) {
+        return s.length() > 12 ? s.substring(0, 11) + "…" : s;
     }
 
     private void renderArenaMap(GuiGraphics gg, MatchSyncPayload st, String viewTeam, int mouseX, int mouseY) {
@@ -1012,7 +1652,8 @@ public class MatchMenuScreen extends Screen {
             int row = rel / 2;
             int bx = startX + col * (bw + gap);
             int by = listTop + row * 23;
-            int mainW = st.isAdmin() ? (bw - 56) : bw;
+            boolean isBanning = st.phase().equals("BANNING");
+            int mainW = (!isBanning && st.isAdmin()) ? (bw - 56) : bw;
 
             if (mouseX >= bx && mouseX <= bx + mainW && mouseY >= by && mouseY <= by + 20) {
                 String kName = names.get(i);
@@ -1023,7 +1664,9 @@ public class MatchMenuScreen extends Screen {
                 String color = kTeam.equals("ATK") ? "§6" : (kTeam.equals("DEF") ? "§b" : "§a");
                 List<FormattedCharSequence> lines = new ArrayList<>();
                 lines.add(Component.literal(color + kName + " §7[" + kTeam + "]").getVisualOrderText());
-                if (st.uniqueKitsPerTeam() && !takenBy.isEmpty()) {
+                if (st.bannedKits().contains(kName)) {
+                    lines.add(Component.translatable("msg.breachable.kit_banned", kName).getVisualOrderText());
+                } else if (st.uniqueKitsPerTeam() && !takenBy.isEmpty()) {
                     lines.add(Component.translatable("msg.breachable.kit_taken", kName, takenBy).getVisualOrderText());
                 }
                 if (!desc.isEmpty()) {

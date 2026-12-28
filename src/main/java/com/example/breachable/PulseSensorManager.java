@@ -27,6 +27,10 @@ public final class PulseSensorManager {
 
     private PulseSensorManager() {}
 
+    public static boolean isPlayerScanning(UUID playerId) {
+        return ACTIVE_RECEIVERS.contains(playerId);
+    }
+
     public static void clearStates() {
         EMP_DISABLED_UNTIL.clear();
         ACTIVE_RECEIVERS.clear();

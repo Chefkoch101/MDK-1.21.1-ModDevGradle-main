@@ -99,11 +99,23 @@ public class DemolitionDroneEntity extends ReconDroneEntity {
         return Mth.clamp(getDriveRemaining() / (float) max, 0.0f, 1.0f);
     }
 
+    public void onHijackedRefillDrive() {
+        this.maxDriveTicks = Math.max(40, BreachConfig.DEMO_DRONE_DRIVE_TICKS.get());
+        this.driveTicksRemaining = this.maxDriveTicks;
+        this.entityData.set(DATA_DRIVE_LEFT, this.driveTicksRemaining);
+    }
+
     @Override
     public boolean canPlayerPilot(Player player) {
         if (isArmed()) return false;
         if (player.getAbilities().instabuild) return true;
-        return ownerUuid != null && ownerUuid.equals(player.getUUID());
+        if (ownerUuid != null && ownerUuid.equals(player.getUUID())) return true;
+        if (isHacked() && !teamName.isEmpty()) {
+            String mt = MatchManager.getPlayerTeam(player.getUUID());
+            if (teamName.equals(mt)) return true;
+            if (player.getTeam() != null && teamName.equals(player.getTeam().getName())) return true;
+        }
+        return false;
     }
 
     /** Left-click while driving anchors the drone and starts the 3-second fuse. */
@@ -199,8 +211,9 @@ public class DemolitionDroneEntity extends ReconDroneEntity {
             }
         }
 
-        // Tick drive timer; auto-anchor when expired unless jammed
-        if (!jammedNow) {
+        // Tick drive timer; auto-anchor when expired unless jammed (or parked after being hacked by a Pest)
+        boolean pausedParkedHack = isHacked() && !isCameraActive();
+        if (!jammedNow && !pausedParkedHack) {
             driveTicksRemaining--;
             this.entityData.set(DATA_DRIVE_LEFT, driveTicksRemaining);
             if (driveTicksRemaining <= 0) {

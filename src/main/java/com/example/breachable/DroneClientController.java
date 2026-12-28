@@ -249,9 +249,10 @@ public final class DroneClientController {
         boolean isTwinShell = camEnt instanceof TwinShellEntity;
         boolean isDemoDrone = camEnt instanceof DemolitionDroneEntity;
         boolean isHoloDecoy = camEnt instanceof HoloDecoyEntity;
+        boolean isOverrideDrone = camEnt instanceof OverrideDroneEntity;
 
         // Camera tint and subtle scanlines
-        int tintCol = jammed ? 0x38280000 : (isDemoDrone ? 0x18260E08 : (isHoloDecoy ? 0x120A1E2E : 0x16081A24));
+        int tintCol = jammed ? 0x38280000 : (isDemoDrone ? 0x18260E08 : (isOverrideDrone ? 0x1607221B : (isHoloDecoy ? 0x120A1E2E : 0x16081A24)));
         gg.fill(0, 0, w, h, tintCol);
         int scanAlpha = jammed ? 0x26FFFFFF : (isHoloDecoy ? 0x0A88EEFF : 0x0CFFFFFF);
         for (int y = 0; y < h; y += 4) {
@@ -259,7 +260,7 @@ public final class DroneClientController {
         }
 
         // Corner brackets
-        int borderCol = jammed ? 0xCCFF3333 : (isDemoDrone ? 0xCCFF6622 : (isHoloDecoy ? 0xAA55EEFF : 0x9944DDFF));
+        int borderCol = jammed ? 0xCCFF3333 : (isDemoDrone ? 0xCCFF6622 : (isOverrideDrone ? 0xCC2BE8A8 : (isHoloDecoy ? 0xAA55EEFF : 0x9944DDFF)));
         int pad = 10;
         int c = 20;
         gg.fill(pad, pad, pad + c, pad + 2, borderCol);
@@ -277,8 +278,13 @@ public final class DroneClientController {
             title = I18n.get("hud.breachable.holo_decoy.title");
         } else if (isDemoDrone) {
             title = I18n.get("hud.breachable.demo_drone.title");
+        } else if (isOverrideDrone && camEnt instanceof OverrideDroneEntity od) {
+            title = I18n.get("hud.breachable.override_drone.title", od.getChargesRemaining(), od.getMaxCharges(), DroneClientState.getDroneIndex(), DroneClientState.getTotalDrones());
         } else if (isTwinShell) {
             title = I18n.get("hud.breachable.twin_shell.title", DroneClientState.getDroneIndex(), DroneClientState.getTotalDrones());
+        } else if (isStickyCam && camEnt instanceof StickyCamEntity sc && sc.isDefaultCam()) {
+            String camLbl = sc.getCamLabel().isEmpty() ? "CAM" : sc.getCamLabel();
+            title = I18n.get("hud.breachable.default_cam.title", camLbl, DroneClientState.getDroneIndex(), DroneClientState.getTotalDrones());
         } else if (isStickyCam) {
             title = I18n.get("hud.breachable.sticky_cam.title", DroneClientState.getDroneIndex(), DroneClientState.getTotalDrones());
         } else {
@@ -313,6 +319,31 @@ public final class DroneClientController {
             gg.drawCenteredString(mc.font, jamTxt, cx, cy + 23, 0xFFFF5555);
         }
 
+        // Mozzie Pest proximity warning for enemy Recon / Demolition drone pilots
+        if (!jammed && camEnt instanceof ReconDroneEntity pilotedDrone
+                && !pilotedDrone.isHacked() && !isStickyCam && !isTwinShell && !isHoloDecoy
+                && mc.level != null && Wave8Config.PEST_ENABLED.get()) {
+            double warnR = Wave8Config.PEST_WARNING_RADIUS.get();
+            var warnBox = pilotedDrone.getBoundingBox().inflate(warnR);
+            boolean pestNear = false;
+            for (PestBotEntity pest : mc.level.getEntitiesOfClass(PestBotEntity.class, warnBox)) {
+                if (pest.isVisuallyDisabled()) continue;
+                if (PestBotRenderer.isFriendlyToViewer(pest, mc.player)) continue;
+                if (pest.distanceToSqr(pilotedDrone) <= warnR * warnR) {
+                    pestNear = true;
+                    break;
+                }
+            }
+            if (pestNear) {
+                boolean flash = ((now / 220L) & 1L) == 0L;
+                String pestTxt = I18n.get("hud.breachable.drone.pest_warning");
+                int pw = mc.font.width(pestTxt);
+                gg.fill(cx - pw / 2 - 8, cy + 22, cx + pw / 2 + 8, cy + 36, flash ? 0xDD381804 : 0xBB142838);
+                gg.renderOutline(cx - pw / 2 - 8, cy + 22, pw + 16, 14, flash ? 0xFFFFAA22 : 0xFF44DDFF);
+                gg.drawCenteredString(mc.font, pestTxt, cx, cy + 25, flash ? 0xFFFFCC44 : 0xFF66EEFF);
+            }
+        }
+
         // Bottom meter bars (Jump + Scan / Drive Timer / Holo Duration)
         int meterY = h - 42;
         int barW = 82;
@@ -336,6 +367,19 @@ public final class DroneClientController {
                     I18n.get("hud.breachable.demo_drone.timer"),
                     DroneClientState.getScanReadyFrac(),
                     0xFFFF7722
+            );
+        } else if (isOverrideDrone && camEnt instanceof OverrideDroneEntity od) {
+            drawCooldownBar(
+                    gg, mc, cx - barW - 10, meterY, barW, barH,
+                    I18n.get("hud.breachable.drone.jump"),
+                    DroneClientState.getJumpReadyFrac(),
+                    0xFF44DDFF
+            );
+            drawCooldownBar(
+                    gg, mc, cx + 10, meterY, barW, barH,
+                    I18n.get("hud.breachable.override_drone.pulse", od.getChargesRemaining(), od.getMaxCharges()),
+                    DroneClientState.getScanReadyFrac(),
+                    od.getChargesRemaining() > 0 ? 0xFF2BE8A8 : 0xFF667777
             );
         } else if (isStickyCam || isTwinShell) {
             drawCooldownBar(
@@ -364,6 +408,8 @@ public final class DroneClientController {
             controls = I18n.get("hud.breachable.holo_decoy.controls");
         } else if (isDemoDrone) {
             controls = I18n.get("hud.breachable.demo_drone.controls");
+        } else if (isOverrideDrone) {
+            controls = I18n.get("hud.breachable.override_drone.controls");
         } else if (isStickyCam || isTwinShell) {
             controls = I18n.get("hud.breachable.sticky_cam.controls");
         } else {

@@ -71,11 +71,12 @@ public class DemolitionDroneRenderer extends EntityRenderer<DemolitionDroneEntit
             drawBox(vc, mat, pose, -0.26f, 0.04f, 0.22f, 0.26f, 0.22f, 0.24f, 68, 72, 78, 255, packedLight);
         }
 
-        // Front lens and top status LED
-        int lr = armed ? (fastBlink ? 255 : 140) : (jammed ? 220 : 255);
-        int lg = armed ? (fastBlink ? 40 : 18) : (jammed ? 50 : 120);
-        int lb = armed ? 20 : (jammed ? 50 : 25);
-        int ledLight = (armed || entity.isCameraActive()) ? LightTexture.FULL_BRIGHT : packedLight;
+        // Front lens and top status LED (bright cyan when hijacked by Mozzie's Pest!)
+        boolean hacked = entity.isHacked();
+        int lr = armed ? (fastBlink ? 255 : 140) : (hacked ? 40 : (jammed ? 220 : 255));
+        int lg = armed ? (fastBlink ? 40 : 18) : (hacked ? 235 : (jammed ? 50 : 120));
+        int lb = armed ? 20 : (hacked ? 255 : (jammed ? 50 : 25));
+        int ledLight = (armed || hacked || entity.isCameraActive()) ? LightTexture.FULL_BRIGHT : packedLight;
 
         drawBox(vc, mat, pose, -0.06f, 0.28f, -0.06f, 0.06f, 0.34f, 0.06f, lr, lg, lb, 255, ledLight);
 

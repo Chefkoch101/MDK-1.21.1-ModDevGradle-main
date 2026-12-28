@@ -1,0 +1,10 @@
+{
+  "pack.breachable_guns.name": "Breachable Taktik-Arsenal",
+  "pack.breachable_guns.desc": "Taktische Spezialwaffen direkt integriert in Breachable.",
+  "breachable_guns.gun.mp11.name": "MP-11",
+  "breachable_guns.gun.mp11.desc": "Kompakte 9mm-Maschinenpistole mit extrem hoher Feuerrate.",
+  "breachable_guns.gun.tgs12.name": "TGS-12",
+  "breachable_guns.gun.tgs12.desc": "Halbautomatische 12-Gauge-Slug-Schrotflinte mit Kastenmagazin und Visier-Schiene.",
+  "breachable_guns.gun.famas_mecha.name": "FAMAS Mecha",
+  "breachable_guns.gun.famas_mecha.desc": "Schnellfeuerndes 5,56mm-Bullpup-Sturmgewehr mit 25-Schuss-Magazin und Feuerstoß/Vollauto."
+}

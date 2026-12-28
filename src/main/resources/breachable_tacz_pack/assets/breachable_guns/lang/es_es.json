@@ -1,0 +1,10 @@
+{
+  "pack.breachable_guns.name": "Arsenal Táctico Breachable",
+  "pack.breachable_guns.desc": "Armas tácticas integradas con Breachable.",
+  "breachable_guns.gun.mp11.name": "MP-11",
+  "breachable_guns.gun.mp11.desc": "Pistola ametralladora compacta de 9mm de alta cadencia.",
+  "breachable_guns.gun.tgs12.name": "TGS-12",
+  "breachable_guns.gun.tgs12.desc": "Escopeta semiautomática de postas únicas calibre 12 con cargador y soporte para miras.",
+  "breachable_guns.gun.famas_mecha.name": "FAMAS Mecha",
+  "breachable_guns.gun.famas_mecha.desc": "Rifle de asalto bullpup 5.56mm de alta cadencia con cargador de 25 balas."
+}

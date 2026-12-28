@@ -149,7 +149,7 @@ public final class EntryTrapManager {
         int mountTicks = BreachConfig.ENTRY_TRAP_MOUNT_TICKS.get();
         int initialStage = mountTicks <= 0 ? 2 : 0;
 
-        String teamName = player.getTeam() != null ? player.getTeam().getName() : "";
+        String teamName = PestManager.resolvePlayerTeamTag(player);
         EntryTrapData.get(level).addTrap(placePos, clickedFace, beamDir, side, player.getUUID(), teamName, mountTicks);
 
         BlockState state = Breachable.ENTRY_TRAP_BLOCK.get().defaultBlockState()
@@ -262,10 +262,14 @@ public final class EntryTrapManager {
                             continue;
                         }
                         if (!triggerTeammates && !entry.teamName().isEmpty()) {
+                            String mSide = MatchManager.getPlayerTeam(entity.getUUID());
+                            if (entry.teamName().equals(mSide)) continue;
                             Team t = entity.getTeam();
-                            if (t != null && entry.teamName().equals(t.getName())) {
-                                continue;
-                            }
+                            if (t != null && entry.teamName().equals(t.getName())) continue;
+                        }
+                    } else if (entity instanceof SquadMinionEntity bot && bot.isMatchBot()) {
+                        if (!triggerTeammates && !entry.teamName().isEmpty() && entry.teamName().equals(bot.getMatchSide())) {
+                            continue;
                         }
                     }
 
@@ -306,17 +310,23 @@ public final class EntryTrapManager {
         level.sendParticles(ParticleTypes.LARGE_SMOKE, blastCenter.x, blastCenter.y, blastCenter.z, 14, 0.45, 0.45, 0.45, 0.08);
         level.playSound(null, pos, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.BLOCKS, 1.6f, 1.1f);
 
-        float maxDamage = BreachConfig.ENTRY_TRAP_DAMAGE.get().floatValue();
-        double blastRadius = BreachConfig.ENTRY_TRAP_BLAST_RADIUS.get();
+        boolean oc = OverclockRelayManager.isPosOverclocked(level, pos);
+        float maxDamage = BreachConfig.ENTRY_TRAP_DAMAGE.get().floatValue() * (oc ? 1.35F : 1.0F);
+        double blastRadius = BreachConfig.ENTRY_TRAP_BLAST_RADIUS.get() * (oc ? 1.25 : 1.0);
         boolean hurtTeammates = BreachConfig.ENTRY_TRAP_DAMAGE_TEAMMATES.get();
 
         if (maxDamage > 0f && blastRadius > 0.1) {
             AABB box = new AABB(blastCenter, blastCenter).inflate(blastRadius);
             for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, box)) {
                 if (!target.isAlive() || target.isSpectator()) continue;
-                if (!hurtTeammates && target instanceof Player && !entry.teamName().isEmpty()) {
-                    Team t = target.getTeam();
-                    if (t != null && entry.teamName().equals(t.getName())) continue;
+                if (!hurtTeammates && !entry.teamName().isEmpty()) {
+                    if (target instanceof Player) {
+                        if (entry.teamName().equals(MatchManager.getPlayerTeam(target.getUUID()))) continue;
+                        Team t = target.getTeam();
+                        if (t != null && entry.teamName().equals(t.getName())) continue;
+                    } else if (target instanceof SquadMinionEntity bot && bot.isMatchBot() && entry.teamName().equals(bot.getMatchSide())) {
+                        continue;
+                    }
                 }
 
                 double dist = target.position().add(0, target.getBbHeight() * 0.5, 0).distanceTo(blastCenter);

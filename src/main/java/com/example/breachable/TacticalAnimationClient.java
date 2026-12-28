@@ -19,6 +19,8 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.InteractionHand;
@@ -73,6 +75,10 @@ public final class TacticalAnimationClient {
     private static boolean breachChargeLedArmedOverride = false;
     private static long detonatorAnimStartMs = 0L;
     private static long hackerSentAnimStartMs = 0L;
+    private static final long CLAW_SLASH_MS = 230L;
+    private static long clawSlashStartMs = 0L;
+    private static int clawSlashCombo = 0;
+    private static float lastClawSwingProgress = 0.0F;
 
     private TacticalAnimationClient() {}
 
@@ -156,6 +162,15 @@ public final class TacticalAnimationClient {
         event.registerLayerDefinition(BarricadeModel.LAYER_LOCATION, BarricadeModel::createBodyLayer);
         event.registerLayerDefinition(BreachChargeModel.LAYER_LOCATION, BreachChargeModel::createBodyLayer);
         event.registerLayerDefinition(MaverickTorchModel.LAYER_LOCATION, MaverickTorchModel::createBodyLayer);
+        event.registerLayerDefinition(RiftClawsModel.LAYER_LOCATION, RiftClawsModel::createBodyLayer);
+        event.registerLayerDefinition(SnapTrapModel.LAYER_LOCATION, SnapTrapModel::createBodyLayer);
+        event.registerLayerDefinition(BreachSniperModel.LAYER_LOCATION, BreachSniperModel::createBodyLayer);
+        event.registerLayerDefinition(KingCrownModel.LAYER_LOCATION, KingCrownModel::createBodyLayer);
+        event.registerLayerDefinition(EchoVisorModel.LAYER_LOCATION, EchoVisorModel::createBodyLayer);
+        event.registerLayerDefinition(ArmorPlateModel.LAYER_LOCATION, ArmorPlateModel::createBodyLayer);
+        event.registerLayerDefinition(SiphonWhipModel.LAYER_LOCATION, SiphonWhipModel::createBodyLayer);
+        event.registerLayerDefinition(DeadeyeVisorModel.LAYER_LOCATION, DeadeyeVisorModel::createBodyLayer);
+        event.registerLayerDefinition(WendigoTotemModel.LAYER_LOCATION, WendigoTotemModel::createBodyLayer);
         DefuserItemRenderer.invalidateModel();
         ThermiteItemRenderer.invalidateModel();
         SignalHackerItemRenderer.invalidateModel();
@@ -165,6 +180,15 @@ public final class TacticalAnimationClient {
         BarricadeItemRenderer.invalidateModel();
         BreachChargeItemRenderer.invalidateModel();
         MaverickTorchItemRenderer.invalidateModel();
+        RiftClawsItemRenderer.invalidateModel();
+        SnapTrapItemRenderer.invalidateModel();
+        BreachSniperItemRenderer.invalidateModel();
+        KingCrownPlayerLayer.invalidateModel();
+        EchoVisorPlayerLayer.invalidateModel();
+        ArmorPlatePlayerLayer.invalidateModel();
+        SiphonWhipItemRenderer.invalidateModel();
+        DeadeyeVisorPlayerLayer.invalidateModel();
+        WendigoTotemItemRenderer.invalidateModel();
     }
 
     @SubscribeEvent
@@ -173,6 +197,10 @@ public final class TacticalAnimationClient {
             PlayerRenderer playerRenderer = event.getSkin(skin);
             if (playerRenderer != null) {
                 playerRenderer.addLayer(new DroneControllerPlayerLayer(playerRenderer));
+                playerRenderer.addLayer(new KingCrownPlayerLayer(playerRenderer));
+                playerRenderer.addLayer(new EchoVisorPlayerLayer(playerRenderer));
+                playerRenderer.addLayer(new ArmorPlatePlayerLayer(playerRenderer));
+                playerRenderer.addLayer(new DeadeyeVisorPlayerLayer(playerRenderer));
             }
         }
     }
@@ -660,6 +688,239 @@ public final class TacticalAnimationClient {
                 return true;
             }
         }, Breachable.MAVERICK_TORCH_ITEM.get());
+
+        // 13. M99-HE Anti-Materiel Breaching Sniper: 3D model + bolt-action reload & heavy recoil hand transform
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return BreachSniperItemRenderer.getInstance();
+            }
+
+            @Override
+            public HumanoidModel.ArmPose getArmPose(LivingEntity entityLiving, InteractionHand hand, ItemStack itemStack) {
+                return HumanoidModel.ArmPose.BOW_AND_ARROW;
+            }
+
+            @Override
+            public boolean applyForgeHandTransform(
+                    PoseStack poseStack,
+                    LocalPlayer player,
+                    HumanoidArm arm,
+                    ItemStack itemInHand,
+                    float partialTick,
+                    float equipProcess,
+                    float swingProcess
+            ) {
+                lastPartialTick = partialTick;
+                int side = (arm == HumanoidArm.RIGHT) ? 1 : -1;
+                float recoil = BreachSniperClientController.getRecoilKick();
+                boolean reloading = BreachSniperClientController.isReloading();
+
+                if (reloading) {
+                    float rp = BreachSniperClientController.getReloadProgress();
+                    float tilt = Mth.sin(Mth.clamp(rp, 0.0F, 1.0F) * Mth.PI);
+                    poseStack.translate(side * 0.34F, -0.40F - tilt * 0.06F, -0.74F + tilt * 0.05F);
+                    poseStack.mulPose(Axis.YP.rotationDegrees(side * (8.0F + tilt * 14.0F)));
+                    poseStack.mulPose(Axis.XP.rotationDegrees(-6.0F + tilt * 16.0F));
+                    poseStack.mulPose(Axis.ZP.rotationDegrees(side * (-tilt * 24.0F)));
+                    return true;
+                }
+
+                float sway = Mth.sin((player.tickCount + partialTick) * 0.07F) * 0.006F;
+                poseStack.translate(
+                        side * 0.40F,
+                        -0.36F + equipProcess * -0.55F + sway + recoil * 0.05F,
+                        -0.78F + recoil * 0.16F
+                );
+                poseStack.mulPose(Axis.YP.rotationDegrees(side * -4.0F));
+                poseStack.mulPose(Axis.XP.rotationDegrees(recoil * 14.0F - equipProcess * 22.0F));
+                poseStack.mulPose(Axis.ZP.rotationDegrees(side * recoil * 4.5F));
+                return true;
+            }
+        }, Breachable.BREACH_SNIPER_ITEM.get());
+
+        // 12. Abyssal Rift Claws: 3D serrated obsidian-violet claws in 3rd-person, GUI & dual-claw 1st-person
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return RiftClawsItemRenderer.getInstance();
+            }
+
+            @Override
+            public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+                return HumanoidModel.ArmPose.ITEM;
+            }
+        }, Breachable.POCKET_CLAWS_ITEM.get());
+
+        // 13. Spring Snap Trap (Frost Welcome Mat): 3D folded steel mat + 1.4s two-handed floor unfold & arm!
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return SnapTrapItemRenderer.getInstance();
+            }
+
+            @Override
+            public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+                if (entity.isUsingItem() && entity.getUseItem() == stack) {
+                    return HumanoidModel.ArmPose.CROSSBOW_HOLD;
+                }
+                return HumanoidModel.ArmPose.ITEM;
+            }
+
+            @Override
+            public boolean applyForgeHandTransform(
+                    PoseStack poseStack,
+                    LocalPlayer player,
+                    HumanoidArm arm,
+                    ItemStack itemInHand,
+                    float partialTick,
+                    float equipProcess,
+                    float swingProcess
+            ) {
+                lastPartialTick = partialTick;
+                int side = (arm == HumanoidArm.RIGHT) ? 1 : -1;
+                float sway = Mth.sin((player.tickCount + partialTick) * 0.07F) * 0.008F;
+
+                poseStack.translate(side * 0.44F, -0.44F + equipProcess * -0.58F + sway, -0.76F);
+                poseStack.mulPose(Axis.YP.rotationDegrees(side * -18.0F));
+                poseStack.mulPose(Axis.XP.rotationDegrees(8.0F - equipProcess * 28.0F));
+                return true;
+            }
+        }, Breachable.SNAP_TRAP_ITEM.get());
+
+        // 14. Life Siphon Whip: 3D crimson braided whip + crisp whip-crack lash animation!
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return SiphonWhipItemRenderer.getInstance();
+            }
+
+            @Override
+            public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+                if ((entity.isUsingItem() && entity.getUseItem() == stack)
+                        || SiphonWhipClientState.isPlayerTethering(entity.getUUID())) {
+                    return HumanoidModel.ArmPose.BOW_AND_ARROW;
+                }
+                return HumanoidModel.ArmPose.ITEM;
+            }
+
+            @Override
+            public boolean applyForgeHandTransform(
+                    PoseStack poseStack,
+                    LocalPlayer player,
+                    HumanoidArm arm,
+                    ItemStack itemInHand,
+                    float partialTick,
+                    float equipProcess,
+                    float swingProcess
+            ) {
+                lastPartialTick = partialTick;
+                int side = (arm == HumanoidArm.RIGHT) ? 1 : -1;
+                boolean channeling = (player.isUsingItem() && player.getUseItem() == itemInHand)
+                        || SiphonWhipClientState.getLatest().isCaster();
+                float crackP = SiphonWhipClientRenderer.getLocalCrackProgress();
+
+                float sway = Mth.sin((player.tickCount + partialTick) * 0.08F) * 0.008F;
+                float x = side * 0.44F;
+                float y = -0.44F + equipProcess * -0.58F + sway;
+                float z = -0.72F;
+                float rotX = -12.0F - equipProcess * 24.0F;
+                float rotY = side * -12.0F;
+                float rotZ = side * 6.0F;
+
+                // Full bullwhip crack arc: high overhead-right wind-up -> fast diagonal cross-lash -> wrist flick recoil!
+                if (crackP >= 0.0F) {
+                    if (crackP < 0.24F) {
+                        // Phase 1: Pull whip arm high & back-right to load tension
+                        float k = crackP / 0.24F;
+                        float ease = k * k * (3.0F - 2.0F * k);
+                        x += side * 0.16F * ease;
+                        y += 0.32F * ease;
+                        z += 0.20F * ease;
+                        rotX += 58.0F * ease;
+                        rotY += side * 18.0F * ease;
+                        rotZ -= side * 26.0F * ease;
+                    } else if (crackP < 0.56F) {
+                        // Phase 2: Explosive forward-diagonal bullwhip snap across center!
+                        float k = (crackP - 0.24F) / 0.32F;
+                        float snap = 1.0F - (1.0F - k) * (1.0F - k) * (1.0F - k);
+                        x += side * (0.16F - 0.42F * snap);
+                        y += 0.32F - 0.52F * snap;
+                        z += 0.20F - 0.52F * snap;
+                        rotX += 58.0F - 146.0F * snap;
+                        rotY += side * (18.0F - 40.0F * snap);
+                        rotZ -= side * (26.0F - 56.0F * snap);
+                    } else if (crackP < 0.72F) {
+                        // Phase 3: Sharp wrist-flick pull-back that sends the crack down to the tip!
+                        float k = (crackP - 0.56F) / 0.16F;
+                        float flick = Mth.sin(k * Mth.PI);
+                        x -= side * 0.26F;
+                        y -= 0.20F - 0.08F * flick;
+                        z -= 0.32F - 0.16F * flick;
+                        rotX -= 88.0F - 22.0F * flick;
+                        rotY -= side * 22.0F;
+                        rotZ += side * (30.0F - 10.0F * flick);
+                    } else {
+                        // Phase 4: Smooth recovery to taut tether stance or idle ready
+                        float k = (crackP - 0.72F) / 0.28F;
+                        float ease = k * k * (3.0F - 2.0F * k);
+                        float endX = channeling ? side * 0.30F : x;
+                        float endY = channeling ? -0.28F : y;
+                        float endZ = channeling ? -0.82F : z;
+                        float endRotX = channeling ? -68.0F : rotX;
+                        float endRotY = channeling ? side * -4.0F : rotY;
+                        float endRotZ = channeling ? side * 6.0F : rotZ;
+
+                        x = Mth.lerp(ease, x - side * 0.26F, endX);
+                        y = Mth.lerp(ease, y - 0.20F, endY);
+                        z = Mth.lerp(ease, z - 0.32F, endZ);
+                        rotX = Mth.lerp(ease, rotX - 88.0F, endRotX);
+                        rotY = Mth.lerp(ease, rotY - side * 22.0F, endRotY);
+                        rotZ = Mth.lerp(ease, rotZ + side * 30.0F, endRotZ);
+                    }
+                } else if (channeling) {
+                    float vib = Mth.sin((player.tickCount + partialTick) * 1.8F) * 0.010F;
+                    x = side * 0.30F + vib;
+                    y = -0.28F + vib * 0.6F;
+                    z = -0.82F;
+                    rotX = -68.0F;
+                    rotY = side * -4.0F;
+                    rotZ = side * 6.0F;
+                }
+
+                poseStack.translate(x, y, z);
+                poseStack.mulPose(Axis.YP.rotationDegrees(rotY));
+                poseStack.mulPose(Axis.XP.rotationDegrees(rotX));
+                poseStack.mulPose(Axis.ZP.rotationDegrees(rotZ));
+                return true;
+            }
+        }, Breachable.SIPHON_WHIP_ITEM.get());
+
+        // 15. Wendigo Blood Totem: 3D carved stag-skull & antler relic!
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return WendigoTotemItemRenderer.getInstance();
+            }
+
+            @Override
+            public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+                return HumanoidModel.ArmPose.ITEM;
+            }
+        }, Breachable.WENDIGO_TOTEM_ITEM.get());
+
+        // 16. The Bad Doctor: Cloaked 3D Biotoxin Injector Pod!
+        event.registerItem(new IClientItemExtensions() {
+            @Override
+            public BlockEntityWithoutLevelRenderer getCustomRenderer() {
+                return BadDoctorClientController.ItemRenderer.getInstance();
+            }
+
+            @Override
+            public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
+                return HumanoidModel.ArmPose.ITEM;
+            }
+        }, Breachable.BAD_DOCTOR_TRAP_ITEM.get());
     }
 
     /**
@@ -1075,6 +1336,567 @@ public final class TacticalAnimationClient {
         renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, rightX, rightY, rightZ);
     }
 
+    /**
+     * Two-handed Rainbow Six Mira Black Mirror deployment animation:
+     * Both hands lift the heavy armored frame, press it flush into the reinforced wall,
+     * and slam the pneumatic gas canister lock on the right side.
+     */
+    /**
+     * Two-handed Rainbow Six Frost Welcome Mat deployment animation:
+     * 0%..35%: Both hands lower the folded steel mat toward the floor.
+     * 35%..75%: Hands pull both hinged toothed steel jaws wide open against the spring tension.
+     * 75%..100%: Right hand presses the central brass trigger plate flat to arm & lock the trap!
+     */
+    /**
+     * 2-Stage First-Person SCP-012 Deployment Animation (Wave 29):
+     * - Phase 1 (0%..55%): Both player skin arms lower the bloody parchment score flat onto the floor.
+     * - Phase 2 (55%..100%): Left arm lifts a 3D CortexLink Smartphone (glowing cyan screen with crossed-out note)
+     *   while the right hand taps the screen 3 times to filter the score out of allied CortexLink optics!
+     */
+    private static void renderFirstPersonBadCompositionDeploy(
+            LocalPlayer player,
+            ItemStack stack,
+            PoseStack poseStack,
+            MultiBufferSource buffer,
+            int packedLight,
+            float partialTick
+    ) {
+        int total = Math.max(10, stack.getUseDuration(player));
+        float remaining = Math.max(0.0F, player.getUseItemRemainingTicks() - partialTick);
+        float p = Mth.clamp((total - remaining) / (float) total, 0.0F, 1.0F);
+
+        Minecraft mc = Minecraft.getInstance();
+        EntityRenderer<? super AbstractClientPlayer> renderer = mc.getEntityRenderDispatcher().getRenderer(player);
+        PlayerRenderer playerRenderer = (renderer instanceof PlayerRenderer pr) ? pr : null;
+
+        if (p < 0.55F) {
+            // Phase 1: Lower parchment sheet down onto the floor
+            float k = smoothStep(p / 0.55F);
+            float sy = Mth.lerp(k, -0.18F, -0.52F);
+            float sz = Mth.lerp(k, -0.62F, -0.82F);
+            float pitch = Mth.lerp(k, 28.0F, 72.0F);
+
+            poseStack.pushPose();
+            poseStack.translate(0.0F, sy, sz);
+            poseStack.mulPose(Axis.XP.rotationDegrees(pitch));
+            Matrix4f m = poseStack.last().pose();
+            VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(BadCompositionClientRenderer.SCORE_TEX));
+            float hw = 0.24F, hh = 0.26F;
+            vc.addVertex(m, -hw, -hh, 0.0F).setColor(1.0F, 1.0F, 1.0F, 1.0F).setUv(0.0F, 1.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(0, 0, 1);
+            vc.addVertex(m,  hw, -hh, 0.0F).setColor(1.0F, 1.0F, 1.0F, 1.0F).setUv(0.5F, 1.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(0, 0, 1);
+            vc.addVertex(m,  hw,  hh, 0.0F).setColor(1.0F, 1.0F, 1.0F, 1.0F).setUv(0.5F, 0.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(0, 0, 1);
+            vc.addVertex(m, -hw,  hh, 0.0F).setColor(1.0F, 1.0F, 1.0F, 1.0F).setUv(0.0F, 0.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(0, 0, 1);
+            poseStack.popPose();
+
+            if (playerRenderer != null) {
+                renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, false, -0.26F, sy + 0.02F, sz + 0.08F);
+                renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, 0.26F, sy + 0.02F, sz + 0.08F);
+            }
+            return;
+        }
+
+        // Phase 2 (55%..100%): Pull up the 3D CortexLink Handset & tap optical filter for teammates!
+        float q = (p - 0.55F) / 0.45F; // 0..1
+        float raise = smoothStep(q / 0.28F);
+        float tapFloat = Mth.clamp((q - 0.22F) / 0.72F, 0.0F, 1.0F) * 3.0F;
+        float tapImpulse = (q >= 0.22F && q <= 0.94F) ? Mth.sin((tapFloat % 1.0F) * Mth.PI) : 0.0F;
+
+        float phX = -0.04F;
+        float phY = Mth.lerp(raise, -0.58F, -0.08F) - tapImpulse * 0.008F;
+        float phZ = Mth.lerp(raise, -0.52F, -0.64F) - tapImpulse * 0.015F;
+        float phPitch = Mth.lerp(raise, 38.0F, -12.0F) + tapImpulse * 3.0F;
+
+        poseStack.pushPose();
+        poseStack.translate(phX, phY, phZ);
+        poseStack.mulPose(Axis.YP.rotationDegrees(10.0F));
+        poseStack.mulPose(Axis.XP.rotationDegrees(phPitch));
+        Matrix4f m = poseStack.last().pose();
+
+        // Dark tactical phone body (3D box)
+        VertexConsumer bodyVc = buffer.getBuffer(RenderType.entityCutoutNoCull(R6DeployAnimHelper.SOLID_TEX));
+        emitFpBox(bodyVc, m, -0.115F, -0.185F, -0.018F, 0.115F, 0.185F, 0.012F, 0.11F, 0.13F, 0.16F, packedLight);
+
+        // Glowing FULL_BRIGHT CortexLink optical filter screen on the front (+Z) face!
+        VertexConsumer scrVc = buffer.getBuffer(RenderType.entityCutoutNoCull(BadCompositionClientRenderer.PHONE_TEX));
+        scrVc.addVertex(m, -0.105F, -0.172F, 0.015F).setColor(1.0F, 1.0F, 1.0F, 1.0F).setUv(0.0F, 1.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(0, 0, 1);
+        scrVc.addVertex(m,  0.105F, -0.172F, 0.015F).setColor(1.0F, 1.0F, 1.0F, 1.0F).setUv(1.0F, 1.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(0, 0, 1);
+        scrVc.addVertex(m,  0.105F,  0.172F, 0.015F).setColor(1.0F, 1.0F, 1.0F, 1.0F).setUv(1.0F, 0.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(0, 0, 1);
+        scrVc.addVertex(m, -0.105F,  0.172F, 0.015F).setColor(1.0F, 1.0F, 1.0F, 1.0F).setUv(0.0F, 0.0F).setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(0, 0, 1);
+        poseStack.popPose();
+
+        if (playerRenderer != null) {
+            // Left hand holds the CortexLink smartphone steady; right hand taps the filter toggle!
+            renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, false, phX - 0.18F, phY - 0.05F, phZ + 0.06F);
+            float rx = Mth.lerp(tapImpulse, 0.24F, 0.08F);
+            float ry = phY - 0.04F - tapImpulse * 0.02F;
+            float rz = phZ + 0.07F - tapImpulse * 0.055F;
+            renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, rx, ry, rz);
+        }
+    }
+
+    private static void renderFirstPersonSnapTrap(
+            LocalPlayer player,
+            ItemStack stack,
+            PoseStack poseStack,
+            MultiBufferSource buffer,
+            int packedLight,
+            float partialTick
+    ) {
+        int total = Math.max(10, stack.getUseDuration(player));
+        float remaining = Math.max(0.0F, player.getUseItemRemainingTicks() - partialTick);
+        float p = Mth.clamp((total - remaining) / (float) total, 0.0F, 1.0F);
+
+        float lower = smoothStep(p / 0.35F);
+        float open = smoothStep((p - 0.32F) / 0.42F);
+        float armPress = p >= 0.74F ? Mth.sin(Mth.clamp((p - 0.74F) / 0.26F, 0.0F, 1.0F) * Mth.PI) : 0.0F;
+
+        float matY = Mth.lerp(lower, -0.18F, -0.44F) - armPress * 0.025F;
+        float matZ = Mth.lerp(lower, -0.62F, -0.78F);
+        float matPitch = Mth.lerp(lower, 58.0F, 18.0F);
+
+        poseStack.pushPose();
+        poseStack.translate(0.0F, matY, matZ);
+        poseStack.mulPose(Axis.XP.rotationDegrees(matPitch));
+        poseStack.scale(-0.76F, -0.76F, 0.76F);
+        SnapTrapItemRenderer.getInstance().renderMatDirect(
+                poseStack, buffer, packedLight, OverlayTexture.NO_OVERLAY, open, armPress
+        );
+        poseStack.popPose();
+
+        // Both real player skin arms follow the hinged jaws outward, then right hand taps center plate
+        float spread = Mth.lerp(open, 0.20F, 0.38F);
+        float reachCenter = smoothStep((p - 0.70F) / 0.14F);
+
+        float leftX = -spread;
+        float leftY = matY + 0.06F;
+        float leftZ = matZ + 0.04F;
+
+        float rightX = Mth.lerp(reachCenter, spread, 0.06F);
+        float rightY = Mth.lerp(reachCenter, matY + 0.06F, matY + 0.09F) - armPress * 0.07F;
+        float rightZ = matZ + 0.04F - armPress * 0.04F;
+
+        Minecraft mc = Minecraft.getInstance();
+        EntityRenderer<? super AbstractClientPlayer> renderer = mc.getEntityRenderDispatcher().getRenderer(player);
+        if (!(renderer instanceof PlayerRenderer playerRenderer)) return;
+
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, false, leftX, leftY, leftZ);
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, rightX, rightY, rightZ);
+    }
+
+    private static void renderFirstPersonMiraWindow(
+            LocalPlayer player,
+            ItemStack stack,
+            PoseStack poseStack,
+            MultiBufferSource buffer,
+            int packedLight,
+            float partialTick
+    ) {
+        int total = Math.max(10, stack.getUseDuration(player));
+        float remaining = Math.max(0.0F, player.getUseItemRemainingTicks() - partialTick);
+        float p = Mth.clamp((total - remaining) / (float) total, 0.0F, 1.0F);
+
+        float lift = smoothStep(p / 0.35F);
+        float press = smoothStep((p - 0.35F) / 0.35F);
+        float lockSlam = p >= 0.72F ? Mth.sin(Mth.clamp((p - 0.72F) / 0.28F, 0.0F, 1.0F) * Mth.PI) * 0.085F : 0.0F;
+        float recoil = p >= 0.72F ? Mth.sin(Mth.clamp((p - 0.72F) / 0.28F, 0.0F, 1.0F) * Mth.PI) * 0.025F : 0.0F;
+
+        float frameY = Mth.lerp(lift, -0.44F, 0.02F);
+        float frameZ = Mth.lerp(press, -0.64F, -0.82F) - recoil;
+        float frameTiltX = Mth.lerp(lift, 26.0F, 0.0F);
+
+        // Render the 3D Mira Black Mirror frame + dark one-way glass + red pneumatic gas canister right between both hands!
+        poseStack.pushPose();
+        poseStack.translate(0.0F, frameY, frameZ);
+        poseStack.mulPose(Axis.XP.rotationDegrees(frameTiltX));
+        Matrix4f m = poseStack.last().pose();
+        VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(R6DeployAnimHelper.SOLID_TEX));
+
+        // Heavy dark armored outer steel frame
+        emitFpBox(vc, m, -0.40F, -0.20F, -0.04F, 0.40F, -0.14F, 0.04F, 0.16F, 0.17F, 0.19F, packedLight); // bottom bar
+        emitFpBox(vc, m, -0.40F,  0.14F, -0.04F, 0.40F,  0.20F, 0.04F, 0.16F, 0.17F, 0.19F, packedLight); // top bar
+        emitFpBox(vc, m, -0.40F, -0.14F, -0.04F, -0.34F, 0.14F, 0.04F, 0.18F, 0.19F, 0.22F, packedLight); // left post
+        emitFpBox(vc, m,  0.34F, -0.14F, -0.04F,  0.40F, 0.14F, 0.04F, 0.18F, 0.19F, 0.22F, packedLight); // right post
+        // Dark one-way ballistic glass panel
+        emitFpBox(vc, m, -0.34F, -0.14F, -0.015F, 0.34F, 0.14F, 0.015F, 0.05F, 0.07F, 0.10F, packedLight);
+        // Pneumatic locking pistons on top & bottom
+        emitFpBox(vc, m, -0.26F,  0.19F, -0.03F, -0.16F, 0.22F, 0.03F, 0.48F, 0.50F, 0.54F, packedLight);
+        emitFpBox(vc, m,  0.16F,  0.19F, -0.03F,  0.26F, 0.22F, 0.03F, 0.48F, 0.50F, 0.54F, packedLight);
+        // Iconic red gas canister mounted on the bottom-right side (clicks inward at 72%!)
+        float canZ = p >= 0.76F ? 0.045F : 0.070F;
+        emitFpBox(vc, m, 0.15F, -0.15F, 0.02F, 0.23F, -0.03F, canZ, 0.78F, 0.14F, 0.12F, LightTexture.FULL_BRIGHT);
+        emitFpBox(vc, m, 0.16F, -0.03F, 0.025F, 0.22F, -0.005F, canZ - 0.005F, 0.72F, 0.74F, 0.78F, packedLight);
+        poseStack.popPose();
+
+        float leftX = -0.38F;
+        float leftY = frameY - 0.02F;
+        float leftZ = frameZ + 0.06F;
+
+        float reachCanister = smoothStep((p - 0.62F) / 0.14F);
+        float rightX = Mth.lerp(reachCanister, 0.38F, 0.20F);
+        float rightY = Mth.lerp(reachCanister, frameY - 0.02F, frameY - 0.08F) - lockSlam * 0.4F;
+        float rightZ = frameZ + 0.07F - lockSlam;
+
+        Minecraft mc = Minecraft.getInstance();
+        EntityRenderer<? super AbstractClientPlayer> renderer = mc.getEntityRenderDispatcher().getRenderer(player);
+        if (!(renderer instanceof PlayerRenderer playerRenderer)) return;
+
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, false, leftX, leftY, leftZ);
+        renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, rightX, rightY, rightZ);
+    }
+
+    private static void emitFpBox(
+            VertexConsumer vc, Matrix4f mat,
+            float x0, float y0, float z0,
+            float x1, float y1, float z1,
+            float r, float g, float b, int light
+    ) {
+        // Front (+Z)
+        vc.addVertex(mat, x0, y0, z1).setColor(r, g, b, 1.0F).setUv(0, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, 0, 1);
+        vc.addVertex(mat, x1, y0, z1).setColor(r, g, b, 1.0F).setUv(1, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, 0, 1);
+        vc.addVertex(mat, x1, y1, z1).setColor(r, g, b, 1.0F).setUv(1, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, 0, 1);
+        vc.addVertex(mat, x0, y1, z1).setColor(r, g, b, 1.0F).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, 0, 1);
+        // Top (+Y)
+        float tr = Math.min(1.0F, r * 1.15F), tg = Math.min(1.0F, g * 1.15F), tb = Math.min(1.0F, b * 1.15F);
+        vc.addVertex(mat, x0, y1, z1).setColor(tr, tg, tb, 1.0F).setUv(0, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, 1, 0);
+        vc.addVertex(mat, x1, y1, z1).setColor(tr, tg, tb, 1.0F).setUv(1, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, 1, 0);
+        vc.addVertex(mat, x1, y1, z0).setColor(tr, tg, tb, 1.0F).setUv(1, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, 1, 0);
+        vc.addVertex(mat, x0, y1, z0).setColor(tr, tg, tb, 1.0F).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, 1, 0);
+        // Bottom (-Y)
+        float dr = r * 0.78F, dg = g * 0.78F, db = b * 0.78F;
+        vc.addVertex(mat, x0, y0, z0).setColor(dr, dg, db, 1.0F).setUv(0, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, -1, 0);
+        vc.addVertex(mat, x1, y0, z0).setColor(dr, dg, db, 1.0F).setUv(1, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, -1, 0);
+        vc.addVertex(mat, x1, y0, z1).setColor(dr, dg, db, 1.0F).setUv(1, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, -1, 0);
+        vc.addVertex(mat, x0, y0, z1).setColor(dr, dg, db, 1.0F).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, -1, 0);
+        // Left (-X)
+        float sr = r * 0.88F, sg = g * 0.88F, sb = b * 0.88F;
+        vc.addVertex(mat, x0, y0, z0).setColor(sr, sg, sb, 1.0F).setUv(0, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(-1, 0, 0);
+        vc.addVertex(mat, x0, y0, z1).setColor(sr, sg, sb, 1.0F).setUv(1, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(-1, 0, 0);
+        vc.addVertex(mat, x0, y1, z1).setColor(sr, sg, sb, 1.0F).setUv(1, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(-1, 0, 0);
+        vc.addVertex(mat, x0, y1, z0).setColor(sr, sg, sb, 1.0F).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(-1, 0, 0);
+        // Right (+X)
+        vc.addVertex(mat, x1, y0, z1).setColor(sr, sg, sb, 1.0F).setUv(0, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(1, 0, 0);
+        vc.addVertex(mat, x1, y0, z0).setColor(sr, sg, sb, 1.0F).setUv(1, 1).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(1, 0, 0);
+        vc.addVertex(mat, x1, y1, z0).setColor(sr, sg, sb, 1.0F).setUv(1, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(1, 0, 0);
+        vc.addVertex(mat, x1, y1, z1).setColor(sr, sg, sb, 1.0F).setUv(0, 0).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(1, 0, 0);
+    }
+
+    /**
+     * Predatory first-person dual-claw stance & alternating rapid cross-slash animation:
+     * Renders BOTH player skin arms fitted with glowing 3D Abyssal Rift Claw gauntlets.
+     * Each left-click triggers an alternating diagonal swipe (Right -> Left -> Double X-Rip)
+     * with a glowing violet-crimson energy slash arc across the crosshair!
+     */
+    private static void renderFirstPersonRiftClaws(
+            LocalPlayer player,
+            PoseStack poseStack,
+            MultiBufferSource buffer,
+            int packedLight,
+            float partialTick
+    ) {
+        // Detect new attack swing edges reliably across air, block, and entity hits
+        float swingNow = player.getAttackAnim(partialTick);
+        if (player.swinging && (swingNow < lastClawSwingProgress - 0.15F || (lastClawSwingProgress <= 0.001F && swingNow > 0.001F))) {
+            clawSlashStartMs = System.currentTimeMillis();
+            clawSlashCombo = (clawSlashCombo + 1) % 3; // 0 = Right slash, 1 = Left slash, 2 = Double X-Rip
+            Minecraft soundMc = Minecraft.getInstance();
+            if (soundMc.level != null) {
+                float pitch = (clawSlashCombo == 2) ? 1.25F : (1.55F + clawSlashCombo * 0.16F);
+                soundMc.level.playLocalSound(
+                        player.getX(), player.getY(), player.getZ(),
+                        SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.PLAYERS,
+                        0.85F, pitch, false
+                );
+                soundMc.level.playLocalSound(
+                        player.getX(), player.getY(), player.getZ(),
+                        SoundEvents.PHANTOM_FLAP, SoundSource.PLAYERS,
+                        0.55F, 1.72F, false
+                );
+            }
+        }
+        lastClawSwingProgress = player.swinging ? swingNow : 0.0F;
+
+        long elapsedMs = System.currentTimeMillis() - clawSlashStartMs;
+        boolean slashing = elapsedMs >= 0L && elapsedMs < CLAW_SLASH_MS;
+        float sp = slashing ? Mth.clamp(elapsedMs / (float) CLAW_SLASH_MS, 0.0F, 1.0F) : 0.0F;
+
+        float timeSec = (player.tickCount + partialTick) * 0.05F;
+        float pulse = 0.5F + 0.5F * Mth.sin(timeSec * 5.0F);
+        float breathe = Mth.sin(timeSec * 3.2F) * 0.015F;
+        float quiver = Mth.sin(timeSec * 28.0F) * 0.004F;
+
+        boolean slashRight = slashing && (clawSlashCombo == 0 || clawSlashCombo == 2);
+        boolean slashLeft = slashing && (clawSlashCombo == 1 || clawSlashCombo == 2);
+
+        // Compute predatory slash arc curve (fast wind-up 0..0.18, explosive swipe 0.18..0.58, snap back 0.58..1.0)
+        float rightSwipe = computeClawSwipeCurve(slashRight ? sp : 0.0F);
+        float leftSwipe = computeClawSwipeCurve(slashLeft ? sp : 0.0F);
+
+        // Right hand + 3D claw transform
+        float rX = 0.42F - rightSwipe * 0.58F + quiver;
+        float rY = -0.34F + breathe + (slashRight ? Mth.sin(sp * Mth.PI) * 0.16F - rightSwipe * 0.14F : 0.0F);
+        float rZ = -0.66F - rightSwipe * 0.24F;
+        float rYaw = -16.0F + rightSwipe * 62.0F;
+        float rPitch = -10.0F - rightSwipe * 48.0F;
+        float rRoll = -14.0F + rightSwipe * 56.0F;
+
+        // Left hand + 3D claw transform (mirrored)
+        float lX = -0.42F + leftSwipe * 0.58F - quiver;
+        float lY = -0.34F - breathe + (slashLeft ? Mth.sin(sp * Mth.PI) * 0.16F - leftSwipe * 0.14F : 0.0F);
+        float lZ = -0.66F - leftSwipe * 0.24F;
+        float lYaw = 16.0F - leftSwipe * 62.0F;
+        float lPitch = -10.0F - leftSwipe * 48.0F;
+        float lRoll = 14.0F - leftSwipe * 56.0F;
+
+        Minecraft mc = Minecraft.getInstance();
+        EntityRenderer<? super AbstractClientPlayer> renderer = mc.getEntityRenderDispatcher().getRenderer(player);
+        if (renderer instanceof PlayerRenderer playerRenderer) {
+            renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, false, lX - 0.04F, lY - 0.04F, lZ + 0.14F);
+            renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, rX + 0.04F, rY - 0.04F, rZ + 0.14F);
+        }
+
+        // Render Right 3D Abyssal Claw Gauntlet
+        poseStack.pushPose();
+        poseStack.translate(rX, rY, rZ);
+        poseStack.mulPose(Axis.YP.rotationDegrees(rYaw));
+        poseStack.mulPose(Axis.XP.rotationDegrees(rPitch));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(rRoll));
+        poseStack.scale(-0.78F, -0.78F, 0.78F);
+        RiftClawsItemRenderer.getInstance().renderClawDirect(
+                poseStack, buffer, packedLight, OverlayTexture.NO_OVERLAY, slashRight, sp, pulse
+        );
+        poseStack.popPose();
+
+        // Render Left 3D Abyssal Claw Gauntlet (mirrored on X)
+        poseStack.pushPose();
+        poseStack.translate(lX, lY, lZ);
+        poseStack.mulPose(Axis.YP.rotationDegrees(lYaw));
+        poseStack.mulPose(Axis.XP.rotationDegrees(lPitch));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(lRoll));
+        poseStack.scale(0.78F, -0.78F, 0.78F);
+        RiftClawsItemRenderer.getInstance().renderClawDirect(
+                poseStack, buffer, packedLight, OverlayTexture.NO_OVERLAY, slashLeft, sp, pulse
+        );
+        poseStack.popPose();
+
+        // Render glowing violet-crimson energy claw trails during the strike window (18%..68%)
+        if (slashing && sp >= 0.16F && sp <= 0.70F) {
+            float trailAlpha = Mth.sin(((sp - 0.16F) / 0.54F) * Mth.PI);
+            VertexConsumer vc = buffer.getBuffer(RenderType.entityCutoutNoCull(R6DeployAnimHelper.SOLID_TEX));
+            Matrix4f mat = poseStack.last().pose();
+            if (slashRight) {
+                emitClawSlashStreak(vc, mat, true, sp, trailAlpha);
+            }
+            if (slashLeft) {
+                emitClawSlashStreak(vc, mat, false, sp, trailAlpha);
+            }
+        }
+    }
+
+    private static float computeClawSwipeCurve(float p) {
+        if (p <= 0.0F) return 0.0F;
+        if (p < 0.18F) {
+            return -0.28F * (p / 0.18F);
+        } else if (p < 0.58F) {
+            float k = (p - 0.18F) / 0.40F;
+            return Mth.lerp(smoothStep(k), -0.28F, 1.0F);
+        } else {
+            float k = (p - 0.58F) / 0.42F;
+            return Mth.lerp(smoothStep(k), 1.0F, 0.0F);
+        }
+    }
+
+    private static void emitClawSlashStreak(VertexConsumer vc, Matrix4f mat, boolean fromRight, float p, float intensity) {
+        float dir = fromRight ? 1.0F : -1.0F;
+        float progress = Mth.clamp((p - 0.16F) / 0.44F, 0.0F, 1.0F);
+        // 3 parallel glowing claw ribbons slashing diagonally across the camera
+        for (int claw = -1; claw <= 1; claw++) {
+            float offset = claw * 0.065F;
+            float xStart = dir * Mth.lerp(Math.max(0.0F, progress - 0.42F), 0.42F, -0.36F);
+            float yStart = Mth.lerp(Math.max(0.0F, progress - 0.42F), 0.24F, -0.24F) + offset;
+            float xEnd = dir * Mth.lerp(progress, 0.42F, -0.38F);
+            float yEnd = Mth.lerp(progress, 0.24F, -0.26F) + offset;
+            float halfW = 0.014F * (0.4F + 0.6F * intensity);
+            float z = -0.62F;
+
+            float r = (claw == 0) ? 0.96F : 0.68F;
+            float g = (claw == 0) ? 0.22F : 0.12F;
+            float b = (claw == 0) ? 0.88F : 0.96F;
+
+            vc.addVertex(mat, xStart, yStart - halfW, z).setColor(r, g, b, 1.0F).setUv(0, 1)
+                    .setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(0, 0, 1);
+            vc.addVertex(mat, xEnd, yEnd - halfW, z).setColor(r, g, b, 1.0F).setUv(1, 1)
+                    .setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(0, 0, 1);
+            vc.addVertex(mat, xEnd, yEnd + halfW, z).setColor(r, g, b, 1.0F).setUv(1, 0)
+                    .setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(0, 0, 1);
+            vc.addVertex(mat, xStart, yStart + halfW, z).setColor(r, g, b, 1.0F).setUv(0, 0)
+                    .setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightTexture.FULL_BRIGHT).setNormal(0, 0, 1);
+        }
+    }
+
+    /**
+     * Two-handed AAA first-person animation for the Blacksteel-style M99-HE Breaching Sniper:
+     * - Left player skin arm supports the white forend (matching the classic low-left tactical grip)
+     * - Right player skin arm grips the stock/pistol grip and physically cycles the bolt,
+     *   dips to fetch a fresh Explosive Shell, chambers it, and slams the bolt locked during reload!
+     * - Smoothly centers the glowing cyan rear U-notch & front sight dot onto the crosshair during ADS,
+     *   with sprint low-ready tilt, walk bobbing, mouse-look inertia sway, equip draw & spring recoil!
+     */
+    private static void renderFirstPersonBreachSniper(
+            LocalPlayer player,
+            PoseStack poseStack,
+            MultiBufferSource buffer,
+            int packedLight,
+            float partialTick
+    ) {
+        BreachSniperClientController.updateFrameSmoothing(player);
+        if (BreachSniperClientController.isScopeOverlayOpaque()) {
+            return;
+        }
+
+        float ads = smoothStep(BreachSniperClientController.getAdsBlend());
+        float sprint = smoothStep(BreachSniperClientController.getSprintBlend());
+        float equip = BreachSniperClientController.getEquipFraction();
+        float recoil = BreachSniperClientController.getRecoilKick();
+        boolean reloading = BreachSniperClientController.isReloading();
+        float rp = reloading ? BreachSniperClientController.getReloadProgress() : 0.0F;
+        boolean flash = BreachSniperClientController.isMuzzleFlashActive();
+
+        float timeSec = (player.tickCount + partialTick) * 0.05F;
+        float walkDist = Mth.lerp(partialTick, player.walkDistO, player.walkDist);
+        float walkSpeed = Mth.clamp((float) player.getDeltaMovement().horizontalDistance() * 3.8F, 0.0F, 1.0F);
+        if (!player.onGround()) walkSpeed *= 0.25F;
+        float bobScale = (1.0F - ads * 0.88F) * (reloading ? 0.35F : 1.0F);
+
+        float bobX = Mth.cos(walkDist * Mth.PI) * 0.014F * walkSpeed * bobScale;
+        float bobY = Math.abs(Mth.sin(walkDist * Mth.PI)) * -0.016F * walkSpeed * bobScale;
+        float breatheY = Mth.sin(timeSec * 2.1F) * 0.0045F * (1.0F - ads * 0.75F);
+        float swayY = BreachSniperClientController.getSwayYaw();
+        float swayP = BreachSniperClientController.getSwayPitch();
+
+        // Reload chassis motion: roll counter-clockwise to expose top-right breech & bolt + small mechanical bumps!
+        float relRoll = 0.0F;
+        float relPitch = 0.0F;
+        float relYaw = 0.0F;
+        float relX = 0.0F;
+        float relY = 0.0F;
+        float relZ = 0.0F;
+        if (reloading) {
+            float env = smoothStep(Math.min(1.0F, rp / 0.14F)) * smoothStep(Math.min(1.0F, (1.0F - rp) / 0.12F));
+            relRoll = env * 24.0F;
+            relPitch = env * 7.5F;
+            relYaw = env * 9.0F;
+            relX = -env * 0.08F;
+            relY = -env * 0.035F;
+            relZ = env * 0.05F;
+
+            // Pull-back tug when cycling bolt open (0.26..0.42)
+            if (rp >= 0.26F && rp <= 0.42F) {
+                float pull = Mth.sin(((rp - 0.26F) / 0.16F) * Mth.PI);
+                relZ += pull * 0.035F;
+                relPitch += pull * 3.2F;
+            }
+            // Subtle bump when inserting Explosive Shell (0.64..0.76)
+            if (rp >= 0.64F && rp <= 0.76F) {
+                float ins = Mth.sin(((rp - 0.64F) / 0.12F) * Mth.PI);
+                relZ -= ins * 0.022F;
+                relY -= ins * 0.012F;
+            }
+            // Crisp forward slam when locking bolt shut (0.76..0.90)
+            if (rp >= 0.76F && rp <= 0.90F) {
+                float slam = Mth.sin(((rp - 0.76F) / 0.14F) * Mth.PI);
+                relZ -= slam * 0.042F;
+                relRoll -= slam * 5.0F;
+                relPitch -= slam * 2.8F;
+            }
+        }
+
+        // Base hip-fire pose (matching the iconic Blacksteel 1st-person perspective!) -> ADS aligns cyan sight at (0, -0.355, -0.45)
+        float hipX = 0.30F;
+        float hipY = -0.34F;
+        float hipZ = -0.58F;
+        float adsX = 0.00F;
+        float adsY = -0.395F;
+        float adsZ = -0.44F;
+
+        float gunX = Mth.lerp(ads, hipX, adsX) - sprint * 0.11F + bobX - swayY + relX;
+        float gunY = Mth.lerp(ads, hipY, adsY) - sprint * 0.07F - (1.0F - equip) * 0.42F + bobY + breatheY - swayP + recoil * 0.042F + relY;
+        float gunZ = Mth.lerp(ads, hipZ, adsZ) + sprint * 0.05F + recoil * 0.155F + relZ;
+
+        float gunYaw = Mth.lerp(ads, 7.0F, 0.0F) + sprint * 30.0F - swayY * 55.0F + relYaw;
+        float gunPitch = Mth.lerp(ads, -1.5F, 0.0F) - sprint * 14.0F - (1.0F - equip) * 24.0F + recoil * 13.5F - swayP * 48.0F + relPitch;
+        float gunRoll = Mth.lerp(ads, -2.5F, 0.0F) + sprint * 12.0F + recoil * 3.8F + relRoll;
+
+        // Render BOTH real player skin arms holding the Blacksteel sniper!
+        Minecraft mc = Minecraft.getInstance();
+        EntityRenderer<? super AbstractClientPlayer> renderer = mc.getEntityRenderDispatcher().getRenderer(player);
+        if (renderer instanceof PlayerRenderer playerRenderer && ads < 0.78F) {
+            // Left support arm tucked cleanly under the white handguard (matches the reference screenshot!)
+            float lX = gunX - 0.24F - sprint * 0.04F;
+            float lY = gunY - 0.10F;
+            float lZ = gunZ - 0.36F;
+            renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, false, lX, lY, lZ);
+
+            // Right arm grips stock normally, OR physically operates the bolt & inserts Explosive Shell during reload!
+            float rX = gunX + 0.18F;
+            float rY = gunY - 0.20F;
+            float rZ = gunZ + 0.22F;
+            if (reloading) {
+                if (rp < 0.14F) {
+                    float a = smoothStep(rp / 0.14F);
+                    rX = Mth.lerp(a, gunX + 0.18F, gunX + 0.19F);
+                    rY = Mth.lerp(a, gunY - 0.20F, gunY + 0.02F);
+                    rZ = Mth.lerp(a, gunZ + 0.22F, gunZ + 0.05F);
+                } else if (rp < 0.26F) {
+                    float a = smoothStep((rp - 0.14F) / 0.12F);
+                    rX = Mth.lerp(a, gunX + 0.19F, gunX + 0.14F);
+                    rY = Mth.lerp(a, gunY + 0.02F, gunY + 0.11F);
+                    rZ = gunZ + 0.05F;
+                } else if (rp < 0.42F) {
+                    float a = smoothStep((rp - 0.26F) / 0.16F);
+                    rX = gunX + 0.14F;
+                    rY = gunY + 0.10F;
+                    rZ = Mth.lerp(a, gunZ + 0.05F, gunZ + 0.26F);
+                } else if (rp < 0.56F) {
+                    // Dip down to grab fresh crimson Explosive Shell & lift up to breech!
+                    float a = (rp - 0.42F) / 0.14F;
+                    float dip = Mth.sin(a * Mth.PI);
+                    rX = Mth.lerp(a, gunX + 0.14F, gunX + 0.12F) + dip * 0.12F;
+                    rY = Mth.lerp(a, gunY + 0.10F, gunY + 0.09F) - dip * 0.34F;
+                    rZ = Mth.lerp(a, gunZ + 0.26F, gunZ + 0.14F) + dip * 0.08F;
+                } else if (rp < 0.76F) {
+                    // Push Explosive Shell firmly forward into open chamber
+                    float a = smoothStep((rp - 0.56F) / 0.20F);
+                    rX = Mth.lerp(a, gunX + 0.12F, gunX + 0.09F);
+                    rY = Mth.lerp(a, gunY + 0.09F, gunY + 0.04F);
+                    rZ = Mth.lerp(a, gunZ + 0.14F, gunZ + 0.02F);
+                } else if (rp < 0.90F) {
+                    // Slam bolt forward & lock handle down
+                    float a = smoothStep((rp - 0.76F) / 0.14F);
+                    rX = Mth.lerp(a, gunX + 0.14F, gunX + 0.19F);
+                    rY = Mth.lerp(a, gunY + 0.10F, gunY + 0.01F);
+                    rZ = Mth.lerp(a, gunZ + 0.24F, gunZ + 0.05F);
+                } else {
+                    float a = smoothStep((rp - 0.90F) / 0.10F);
+                    rX = Mth.lerp(a, gunX + 0.19F, gunX + 0.18F);
+                    rY = Mth.lerp(a, gunY + 0.01F, gunY - 0.20F);
+                    rZ = Mth.lerp(a, gunZ + 0.05F, gunZ + 0.22F);
+                }
+            }
+            renderFirstPersonPlayerArm(playerRenderer, player, poseStack, buffer, packedLight, true, rX, rY, rZ);
+        }
+
+        // Render 3D Blacksteel M99-HE Sniper (lit chassis + FULL_BRIGHT glowing cyan sights & muzzle flash!)
+        poseStack.pushPose();
+        poseStack.translate(gunX, gunY, gunZ);
+        poseStack.mulPose(Axis.YP.rotationDegrees(gunYaw));
+        poseStack.mulPose(Axis.XP.rotationDegrees(gunPitch));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(gunRoll));
+        BreachSniperItemRenderer.getInstance().renderDirect(
+                poseStack, buffer, packedLight, OverlayTexture.NO_OVERLAY, reloading, rp, flash
+        );
+        poseStack.popPose();
+    }
+
     private static void renderFirstPersonPlayerArm(
             PlayerRenderer playerRenderer,
             AbstractClientPlayer player,
@@ -1129,6 +1951,38 @@ public final class TacticalAnimationClient {
             Minecraft mc = Minecraft.getInstance();
             LocalPlayer player = mc.player;
             if (player == null || DroneClientController.isLocalPiloting()) return;
+
+            // 0a. Blacksteel M99-HE Breaching Sniper (two-handed 3D rifle with real skin arms, glowing cyan sight & bolt-action reload!)
+            if (player.getMainHandItem().is(Breachable.BREACH_SNIPER_ITEM.get())) {
+                event.setCanceled(true);
+                if (event.getHand() == InteractionHand.MAIN_HAND) {
+                    lastPartialTick = event.getPartialTick();
+                    renderFirstPersonBreachSniper(
+                            player,
+                            event.getPoseStack(),
+                            event.getMultiBufferSource(),
+                            event.getPackedLight(),
+                            event.getPartialTick()
+                    );
+                }
+                return;
+            }
+
+            // 0. Abyssal Rift Claws (predatory dual-claw 3D gauntlets + rapid alternating cross-slash!)
+            if (player.getMainHandItem().is(Breachable.POCKET_CLAWS_ITEM.get())) {
+                event.setCanceled(true);
+                if (event.getHand() == InteractionHand.MAIN_HAND) {
+                    lastPartialTick = event.getPartialTick();
+                    renderFirstPersonRiftClaws(
+                            player,
+                            event.getPoseStack(),
+                            event.getMultiBufferSource(),
+                            event.getPackedLight(),
+                            event.getPartialTick()
+                    );
+                }
+                return;
+            }
 
             // 1. Thermite 2.5s two-handed unroll
             if (player.isUsingItem() && player.getUseItem().is(Breachable.THERMITE_ITEM.get())) {
@@ -1231,6 +2085,57 @@ public final class TacticalAnimationClient {
                 return;
             }
 
+            // 5b. R6 Mira One-Way Mirror two-handed frame press & canister lock
+            if (player.isUsingItem() && player.getUseItem().is(Breachable.MIRA_WINDOW_ITEM.get())) {
+                event.setCanceled(true);
+                if (event.getHand() == player.getUsedItemHand()) {
+                    lastPartialTick = event.getPartialTick();
+                    renderFirstPersonMiraWindow(
+                            player,
+                            player.getUseItem(),
+                            event.getPoseStack(),
+                            event.getMultiBufferSource(),
+                            event.getPackedLight(),
+                            event.getPartialTick()
+                    );
+                }
+                return;
+            }
+
+            // 5d. SCP-012 Unfinished Score: 2-stage floor deploy + CortexLink smartphone optical-filter tap!
+            if (player.isUsingItem() && player.getUseItem().is(Breachable.BAD_COMPOSITION_ITEM.get())) {
+                event.setCanceled(true);
+                if (event.getHand() == player.getUsedItemHand()) {
+                    lastPartialTick = event.getPartialTick();
+                    renderFirstPersonBadCompositionDeploy(
+                            player,
+                            player.getUseItem(),
+                            event.getPoseStack(),
+                            event.getMultiBufferSource(),
+                            event.getPackedLight(),
+                            event.getPartialTick()
+                    );
+                }
+                return;
+            }
+
+            // 5c. R6 Frost Spring Snap Trap two-handed floor unfold & arm animation
+            if (player.isUsingItem() && player.getUseItem().is(Breachable.SNAP_TRAP_ITEM.get())) {
+                event.setCanceled(true);
+                if (event.getHand() == player.getUsedItemHand()) {
+                    lastPartialTick = event.getPartialTick();
+                    renderFirstPersonSnapTrap(
+                            player,
+                            player.getUseItem(),
+                            event.getPoseStack(),
+                            event.getMultiBufferSource(),
+                            event.getPackedLight(),
+                            event.getPartialTick()
+                    );
+                }
+                return;
+            }
+
             // 6. R6 Soft Breach Charge (snappy 1.5s two-handed slap, smooth & LED arm!)
             if (player.isUsingItem() && player.getUseItem().is(Breachable.BREACH_CHARGE_ITEM.get())) {
                 event.setCanceled(true);
@@ -1296,6 +2201,11 @@ public final class TacticalAnimationClient {
         @SubscribeEvent
         public static void onRenderPlayerPre(RenderPlayerEvent.Pre event) {
             Player player = event.getEntity();
+            Minecraft mc = Minecraft.getInstance();
+            if (GadgetLaserClientState.shouldHidePlayerFromLocal(mc.player, player)) {
+                event.setCanceled(true);
+                return;
+            }
             currentRenderingPlayer = player;
             lastPartialTick = event.getPartialTick();
 
@@ -1311,6 +2221,9 @@ public final class TacticalAnimationClient {
                     || player.getUseItem().is(Breachable.REINFORCEMENT_ITEM.get())
                     || player.getUseItem().is(Breachable.BARRICADE_ITEM.get())
                     || player.getUseItem().is(Breachable.CASTLE_BARRICADE_ITEM.get())
+                    || player.getUseItem().is(Breachable.MIRA_WINDOW_ITEM.get())
+                    || player.getUseItem().is(Breachable.SNAP_TRAP_ITEM.get())
+                    || player.getUseItem().is(Breachable.BAD_COMPOSITION_ITEM.get())
                     || player.getUseItem().is(Breachable.BREACH_CHARGE_ITEM.get()))) {
                 model.rightArmPose = HumanoidModel.ArmPose.CROSSBOW_HOLD;
                 model.leftArmPose = HumanoidModel.ArmPose.CROSSBOW_HOLD;

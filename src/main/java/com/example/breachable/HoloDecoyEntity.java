@@ -17,6 +17,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
@@ -92,6 +93,26 @@ public class HoloDecoyEntity extends ReconDroneEntity {
     @Override
     public float getScanReadyFraction() {
         return Mth.clamp(getLifeRemaining() / (float) Math.max(1, maxLifeTicks), 0.0f, 1.0f);
+    }
+
+    /** Configures a purely client-side render-only mirage for The Psychologist's NeuraLink hallucinations. */
+    public void configureClientPhantom(
+            UUID ownerUuid,
+            ItemStack mainHand,
+            ItemStack head,
+            ItemStack chest,
+            ItemStack legs,
+            ItemStack feet
+    ) {
+        this.entityData.set(DATA_OWNER_UUID, Optional.of(ownerUuid));
+        this.entityData.set(DATA_OWNER_NAME, "");
+        this.setCustomName(null);
+        this.setCustomNameVisible(false);
+        this.setItemSlot(EquipmentSlot.MAINHAND, mainHand == null ? ItemStack.EMPTY : mainHand.copy());
+        this.setItemSlot(EquipmentSlot.HEAD, head == null ? ItemStack.EMPTY : head.copy());
+        this.setItemSlot(EquipmentSlot.CHEST, chest == null ? ItemStack.EMPTY : chest.copy());
+        this.setItemSlot(EquipmentSlot.LEGS, legs == null ? ItemStack.EMPTY : legs.copy());
+        this.setItemSlot(EquipmentSlot.FEET, feet == null ? ItemStack.EMPTY : feet.copy());
     }
 
     public void initializeFromOwner(ServerPlayer owner) {
@@ -239,10 +260,22 @@ public class HoloDecoyEntity extends ReconDroneEntity {
         this.setDeltaMovement(vel);
     }
 
-    /** Any single hit shatters the hologram immediately and triggers the long cooldown. */
+    /** Holograms are light projections and can never suffocate inside walls or chiseled bits. */
+    @Override
+    public boolean isInWall() {
+        return false;
+    }
+
+    /** Any combat/trap hit shatters the hologram immediately; ignores wall suffocation, cramming, drowning & fall damage. */
     @Override
     public boolean hurt(DamageSource source, float amount) {
         if (this.level().isClientSide() || dissolved || amount <= 0.0f) return false;
+        if (source.is(DamageTypes.IN_WALL)
+                || source.is(DamageTypes.CRAMMING)
+                || source.is(DamageTypes.DROWN)
+                || source.is(DamageTypes.FALL)) {
+            return false;
+        }
         shatterByEnemy((ServerLevel) this.level());
         return true;
     }

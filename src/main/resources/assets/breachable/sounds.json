@@ -1,0 +1,31 @@
+{
+  "whip_crack": {
+    "sounds": [
+      {
+        "name": "breachable:whip_crack",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "doctor_cough": {
+    "subtitle": "subtitle.breachable.doctor_cough",
+    "sounds": [
+      {
+        "name": "breachable:doctor_cough_1",
+        "attenuation_distance": 26
+      },
+      {
+        "name": "breachable:doctor_cough_2",
+        "attenuation_distance": 26
+      },
+      {
+        "name": "breachable:doctor_cough_3",
+        "attenuation_distance": 26
+      },
+      {
+        "name": "breachable:doctor_cough_4",
+        "attenuation_distance": 26
+      }
+    ]
+  }
+}

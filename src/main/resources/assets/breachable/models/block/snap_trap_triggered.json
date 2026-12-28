@@ -1,0 +1,44 @@
+{
+  "textures": {
+    "steel": "breachable:block/snap_trap_steel",
+    "jaws": "breachable:block/snap_trap_jaws",
+    "plate": "breachable:block/snap_trap_plate",
+    "particle": "breachable:block/snap_trap_steel"
+  },
+  "elements": [
+    {
+      "from": [1.5, 0, 1.5],
+      "to": [14.5, 1.2, 14.5],
+      "faces": {
+        "north": {"texture": "#steel"},
+        "south": {"texture": "#steel"},
+        "east":  {"texture": "#steel"},
+        "west":  {"texture": "#steel"},
+        "up":    {"texture": "#steel"},
+        "down":  {"texture": "#steel"}
+      }
+    },
+    {
+      "from": [3, 1.2, 5.5],
+      "to": [13, 4.4, 7.6],
+      "faces": {
+        "north": {"texture": "#jaws"},
+        "south": {"texture": "#jaws"},
+        "east":  {"texture": "#jaws"},
+        "west":  {"texture": "#jaws"},
+        "up":    {"texture": "#jaws"}
+      }
+    },
+    {
+      "from": [3, 1.2, 8.4],
+      "to": [13, 4.4, 10.5],
+      "faces": {
+        "north": {"texture": "#jaws"},
+        "south": {"texture": "#jaws"},
+        "east":  {"texture": "#jaws"},
+        "west":  {"texture": "#jaws"},
+        "up":    {"texture": "#jaws"}
+      }
+    }
+  ]
+}

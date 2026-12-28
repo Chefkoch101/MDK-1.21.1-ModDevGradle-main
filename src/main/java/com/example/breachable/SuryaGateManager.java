@@ -171,6 +171,14 @@ public final class SuryaGateManager {
                         triggered = true;
                         break;
                     }
+                    if (catchThrowables && ent instanceof ElectroClawEntity claw && !claw.isStuck()) {
+                        if (claw.getOwnerUuid() != null && claw.getOwnerUuid().equals(g.ownerUuid)) continue;
+                        Vec3 pLoc = claw.position();
+                        claw.discard();
+                        triggerGateBurn(level, data, g, pLoc, now);
+                        triggered = true;
+                        break;
+                    }
                     if (catchThrowables && ent instanceof DenariConnectorEntity conn && !conn.isStuck()) {
                         if (conn.getOwnerUuid() != null && conn.getOwnerUuid().equals(g.ownerUuid)) continue;
                         Vec3 pLoc = conn.position();
@@ -187,6 +195,15 @@ public final class SuryaGateManager {
                         triggered = true;
                         break;
                     }
+                    if (catchThrowables && ent instanceof KineticDiscEntity disc) {
+                        Entity owner = disc.getOwner();
+                        if (owner instanceof Player p && isFriendly(g, p)) continue;
+                        Vec3 pLoc = disc.position();
+                        disc.discard();
+                        triggerGateBurn(level, data, g, pLoc, now);
+                        triggered = true;
+                        break;
+                    }
                 }
                 if (triggered) {
                     changed = true;
@@ -198,7 +215,9 @@ public final class SuryaGateManager {
                     if (target instanceof Player p && isFriendly(g, p)) continue;
                     if (target instanceof SquadMinionEntity bot && isFriendlyBot(g, bot)) continue;
 
-                    target.hurt(level.damageSources().inFire(), burnDmg);
+                    boolean oc = OverclockRelayManager.isPosOverclocked(level, g.projectorPos());
+                    MatchStatsTracker.tagHitContext(target.getUUID(), "Laser Gate", false, false, now);
+                    target.hurt(level.damageSources().inFire(), oc ? burnDmg * 1.45F : burnDmg);
                     if (igniteSec > 0.0f) {
                         target.igniteForSeconds(igniteSec);
                     }
@@ -218,7 +237,9 @@ public final class SuryaGateManager {
     }
 
     private static void triggerGateBurn(ServerLevel level, SuryaGateData data, SuryaGateData.GateEntry g, Vec3 hitPos, long now) {
-        g.disabledUntilTick = now + Wave8Config.SURYA_TRIGGER_COOLDOWN_TICKS.get();
+        int cd = Wave8Config.SURYA_TRIGGER_COOLDOWN_TICKS.get();
+        if (OverclockRelayManager.isPosOverclocked(level, g.projectorPos())) cd = Math.max(40, Math.round(cd * 0.60F));
+        g.disabledUntilTick = now + cd;
         data.setDirty();
         level.sendParticles(ParticleTypes.FLAME, hitPos.x, hitPos.y, hitPos.z, 22, 0.35, 0.45, 0.35, 0.08);
         level.sendParticles(ParticleTypes.ELECTRIC_SPARK, hitPos.x, hitPos.y, hitPos.z, 24, 0.35, 0.45, 0.35, 0.25);
@@ -298,6 +319,18 @@ public final class SuryaGateManager {
             ));
         }
         return out;
+    }
+
+    public static int clearAllGates(ServerLevel level) {
+        SuryaGateData data = SuryaGateData.get(level);
+        List<SuryaGateData.GateEntry> all = new ArrayList<>(data.getAll());
+        for (SuryaGateData.GateEntry g : all) {
+            data.removeGate(g.id);
+        }
+        if (!all.isEmpty()) {
+            syncLevel(level);
+        }
+        return all.size();
     }
 
     public static void syncLevel(ServerLevel level) {

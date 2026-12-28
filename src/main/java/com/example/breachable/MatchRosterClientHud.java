@@ -39,11 +39,16 @@ public final class MatchRosterClientHud {
         // Sit right beneath the single match BossBar (shift slightly down if Tactical Scanner battery bar is open)
         int topY = TacticalScannerClientState.isFresh() ? 38 : 22;
 
-        int maxSide = Math.max(p.atkSlots().size(), p.defSlots().size());
-        int cardW = maxSide <= 5 ? 48 : 38;
+        int maxSide = Math.max(1, Math.max(p.atkSlots().size(), p.defSlots().size()));
         int cardH = 16;
-        int gap = 3;
-        int centerW = 46;
+        int centerW = 44;
+        int centerMargin = 4;
+        int edgeMargin = 4;
+        int sideAvail = Math.max(40, (w / 2) - (centerW / 2) - centerMargin - edgeMargin);
+        int gap = (maxSide >= 5 && sideAvail < 252) ? 2 : 3;
+        int idealCardW = maxSide <= 5 ? 48 : 38;
+        int fittedCardW = (sideAvail - (maxSide - 1) * gap) / maxSide;
+        int cardW = Math.max(20, Math.min(idealCardW, fittedCardW));
 
         // Center score pill (ATK X : Y DEF)
         int centerLeft = cx - centerW / 2;
@@ -116,7 +121,7 @@ public final class MatchRosterClientHud {
         String rawLabel = !slot.kitName().isEmpty() ? slot.kitName() : "?";
         String prefix = !slot.alive() ? "§c✕§8" : (blink ? "§f" : (slot.isSelf() ? "§e" : "§f"));
         int maxTextW = w - (slot.alive() ? 4 : 11);
-        String trimmed = mc.font.plainSubstrByWidth(rawLabel, Math.max(12, maxTextW));
+        String trimmed = mc.font.plainSubstrByWidth(rawLabel, Math.max(10, maxTextW));
         gg.drawCenteredString(mc.font, prefix + trimmed, x + w / 2, y + 5, slot.alive() ? 0xFFFFFF : 0x888888);
     }
 }

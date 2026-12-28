@@ -304,21 +304,27 @@ public final class SquadManager {
     }
 
     public static int clearForLeader(ServerLevel level, UUID leaderId) {
-        int removed = 0;
+        List<SquadMinionEntity> toRemove = new ArrayList<>();
         for (Entity e : level.getAllEntities()) {
             if (e instanceof SquadMinionEntity bot && leaderId.equals(bot.getLeaderUuid())) {
-                bot.discard();
-                removed++;
+                toRemove.add(bot);
             }
         }
-        return removed;
+        for (SquadMinionEntity bot : toRemove) {
+            bot.discard();
+        }
+        return toRemove.size();
     }
 
     public static void clearAll(ServerLevel level) {
+        List<SquadMinionEntity> toRemove = new ArrayList<>();
         for (Entity e : level.getAllEntities()) {
             if (e instanceof SquadMinionEntity bot) {
-                bot.discard();
+                toRemove.add(bot);
             }
+        }
+        for (SquadMinionEntity bot : toRemove) {
+            bot.discard();
         }
         LAST_SPAWN_TICK.clear();
     }

@@ -1,0 +1,10 @@
+{
+  "pack.breachable_guns.name": "Тактический арсенал Breachable",
+  "pack.breachable_guns.desc": "Тактическое оружие, встроенное в Breachable.",
+  "breachable_guns.gun.mp11.name": "MP-11",
+  "breachable_guns.gun.mp11.desc": "Компактный скорострельный пистолет-пулемёт 9 мм.",
+  "breachable_guns.gun.tgs12.name": "TGS-12",
+  "breachable_guns.gun.tgs12.desc": "Полуавтоматический дробовик 12-го калибра под пулевые патроны с коробчатым магазином.",
+  "breachable_guns.gun.famas_mecha.name": "FAMAS Mecha",
+  "breachable_guns.gun.famas_mecha.desc": "Скорострельная штурмовая винтовка булл-пап 5.56 мм с магазином на 25 патронов."
+}

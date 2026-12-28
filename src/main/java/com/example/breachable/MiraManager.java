@@ -24,6 +24,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -32,6 +33,19 @@ import java.util.List;
 public final class MiraManager {
     private static final List<PoppingWindow> POPPING = new ArrayList<>();
     private static final Map<ResourceKey<Level>, Integer> LAST_SYNC_HASH = new HashMap<>();
+    private static final Map<UUID, PendingMira> CHANNELED_PLACEMENTS = new HashMap<>();
+
+    private static final class PendingMira {
+        final ResourceKey<Level> dimension;
+        final BlockPos clickedPos;
+        final Direction clickedFace;
+
+        PendingMira(ResourceKey<Level> dimension, BlockPos clickedPos, Direction clickedFace) {
+            this.dimension = dimension;
+            this.clickedPos = clickedPos.immutable();
+            this.clickedFace = clickedFace;
+        }
+    }
 
     private static final class PoppingWindow {
         final ResourceKey<Level> dimension;
@@ -50,6 +64,87 @@ public final class MiraManager {
     public static BreachConfig.BlockSpec getMiraSpec() {
         return new BreachConfig.BlockSpec(500.0f, BreachConfig.MIRA_HARDNESS.get().floatValue());
     }
+
+    public static boolean canBeginPlacementClient(Level level, BlockPos clickedPos, Direction clickedFace) {
+        if (!clickedFace.getAxis().isHorizontal()) return false;
+        BlockState state = level.getBlockState(clickedPos);
+        if (state.isAir() || state.getDestroySpeed(level, clickedPos) < 0f) return false;
+        if (ReinforcementManager.isClientPlacedGadgetBlock(level, clickedPos, state)) return false;
+        if (ReinforcementManager.isClientArmoredBlock(level, clickedPos, state)) return true;
+        return BreachConfig.MIRA_ALLOW_SOFT_WALLS.get() && state.isCollisionShapeFullBlock(level, clickedPos);
+    }
+
+    public static boolean beginChannelDeployment(
+            ServerLevel level,
+            ServerPlayer player,
+            BlockPos clickedPos,
+            Direction clickedFace
+    ) {
+        if (!clickedFace.getAxis().isHorizontal()) return false;
+        List<BlockPos> targets = resolveValidTargets(level, clickedPos, clickedFace);
+        if (targets.isEmpty()) return false;
+
+        CHANNELED_PLACEMENTS.put(player.getUUID(), new PendingMira(level.dimension(), clickedPos, clickedFace));
+        level.playSound(null, clickedPos, SoundEvents.IRON_DOOR_CLOSE, SoundSource.BLOCKS, 0.75f, 0.85f);
+        return true;
+    }
+
+    public static void onChannelTick(ServerLevel level, ServerPlayer player, int elapsed, int total) {
+        PendingMira pending = CHANNELED_PLACEMENTS.get(player.getUUID());
+        if (pending == null || !pending.dimension.equals(level.dimension())) {
+            player.stopUsingItem();
+            return;
+        }
+        if (player.position().distanceTo(Vec3.atCenterOf(pending.clickedPos)) > 4.8
+                || resolveValidTargets(level, pending.clickedPos, pending.clickedFace).isEmpty()) {
+            cancelChannelDeployment(level, player, true);
+            player.stopUsingItem();
+            return;
+        }
+
+        player.displayClientMessage(buildProgressBar(Component.translatable("bar.breachable.placing_mira"), elapsed, total), true);
+
+        int slamTick = Math.round(total * 0.72F);
+        if (elapsed == slamTick) {
+            Vec3 faceCenter = Vec3.atCenterOf(pending.clickedPos)
+                    .add(Vec3.atLowerCornerOf(pending.clickedFace.getNormal()).scale(0.55));
+            level.playSound(null, pending.clickedPos, SoundEvents.IRON_TRAPDOOR_CLOSE, SoundSource.BLOCKS, 0.9f, 0.78f);
+            level.sendParticles(ParticleTypes.ELECTRIC_SPARK, faceCenter.x, faceCenter.y, faceCenter.z, 8, 0.25, 0.2, 0.25, 0.12);
+        }
+    }
+
+    public static boolean completeChannelDeployment(ServerLevel level, ServerPlayer player, ItemStack stack) {
+        PendingMira pending = CHANNELED_PLACEMENTS.remove(player.getUUID());
+        if (pending == null || !pending.dimension.equals(level.dimension())) return false;
+        return tryPlaceWindow(level, player, pending.clickedPos, pending.clickedFace, stack);
+    }
+
+    public static void cancelChannelDeployment(ServerLevel level, ServerPlayer player, boolean showMessage) {
+        PendingMira removed = CHANNELED_PLACEMENTS.remove(player.getUUID());
+        if (removed != null && showMessage) {
+            player.displayClientMessage(Component.translatable("msg.breachable.mira_cancelled"), true);
+        }
+    }
+
+    public static void onPlayerLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            CHANNELED_PLACEMENTS.remove(player.getUUID());
+        }
+    }
+
+    private static Component buildProgressBar(Component label, int elapsed, int total) {
+        int bars = 14;
+        int filled = Math.max(0, Math.min(bars, Math.round((elapsed / (float) Math.max(1, total)) * bars)));
+        StringBuilder sb = new StringBuilder(" §7[§b");
+        for (int i = 0; i < bars; i++) {
+            if (i == filled) sb.append("§8");
+            sb.append("|");
+        }
+        int pct = Math.min(100, Math.round((elapsed / (float) Math.max(1, total)) * 100.0F));
+        sb.append("§7] §f").append(pct).append("%");
+        return label.copy().append(Component.literal(sb.toString()));
+    }
+
 
     public static boolean tryPlaceMira(
             ServerLevel level,
@@ -71,11 +166,8 @@ public final class MiraManager {
         if (!clickedFace.getAxis().isHorizontal()) return false;
 
         Direction rightDir = clickedFace.getCounterClockWise();
-        List<BlockPos> targets = computeTargetBlocks(clickedPos, clickedFace);
+        List<BlockPos> targets = resolveValidTargets(level, clickedPos, clickedFace);
         if (targets.isEmpty()) return false;
-        for (BlockPos p : targets) {
-            if (!canPlaceMiraAt(level, p)) return false;
-        }
 
         BlockPos canisterPos = targets.get(0);
         MiraData data = MiraData.get(level);
@@ -306,7 +398,7 @@ public final class MiraManager {
     /** Shared 1:1 target block calculation for Server placement & Client PlacementPreviewRenderer. */
     public static List<BlockPos> computeTargetBlocks(BlockPos clickedPos, Direction clickedFace) {
         if (!clickedFace.getAxis().isHorizontal()) return List.of();
-        int width = BreachConfig.MIRA_WIDTH.get();
+        int width = Math.max(1, BreachConfig.MIRA_WIDTH.get());
         Direction rightDir = clickedFace.getCounterClockWise();
         int startOffset = -(width - 1) / 2;
         List<BlockPos> targets = new ArrayList<>(width);
@@ -314,6 +406,39 @@ public final class MiraManager {
             targets.add(clickedPos.relative(rightDir, startOffset + i).immutable());
         }
         return targets;
+    }
+
+    private static List<BlockPos> resolveValidTargets(ServerLevel level, BlockPos clickedPos, Direction clickedFace) {
+        List<BlockPos> base = computeTargetBlocks(clickedPos, clickedFace);
+        if (base.isEmpty()) return List.of();
+        boolean allOk = true;
+        for (BlockPos p : base) {
+            if (!canPlaceMiraAt(level, p)) {
+                allOk = false;
+                break;
+            }
+        }
+        if (allOk) return base;
+
+        if (ReinforcementManager.isValidReinforcedBlock(level, clickedPos)) {
+            int width = base.size();
+            Direction rightDir = clickedFace.getCounterClockWise();
+            for (int shift : new int[]{-1, 1, -2, 2}) {
+                int startOffset = -(width - 1) / 2 + shift;
+                List<BlockPos> shifted = new ArrayList<>(width);
+                boolean ok = true;
+                for (int i = 0; i < width; i++) {
+                    BlockPos candidate = clickedPos.relative(rightDir, startOffset + i).immutable();
+                    if (!canPlaceMiraAt(level, candidate)) {
+                        ok = false;
+                        break;
+                    }
+                    shifted.add(candidate);
+                }
+                if (ok) return shifted;
+            }
+        }
+        return List.of();
     }
 
     private static boolean canPlaceMiraAt(ServerLevel level, BlockPos pos) {

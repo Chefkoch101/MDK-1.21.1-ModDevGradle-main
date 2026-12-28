@@ -1,0 +1,10 @@
+{
+  "pack.breachable_guns.name": "Breachable Tactical Arsenal",
+  "pack.breachable_guns.desc": "Custom tactical firearms bundled with Breachable.",
+  "breachable_guns.gun.mp11.name": "MP-11",
+  "breachable_guns.gun.mp11.desc": "Compact high-rate-of-fire 9mm machine pistol.",
+  "breachable_guns.gun.tgs12.name": "TGS-12",
+  "breachable_guns.gun.tgs12.desc": "Semi-automatic 12-gauge slug shotgun with magazine feed and optics support.",
+  "breachable_guns.gun.famas_mecha.name": "FAMAS Mecha",
+  "breachable_guns.gun.famas_mecha.desc": "High-RPM 5.56mm bullpup assault rifle with 25-round mag and burst/auto fire."
+}
